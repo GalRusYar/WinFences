@@ -1,0 +1,31 @@
+# Build outputs
+Code/Desktop Fences/bin/
+Code/Desktop Fences/obj/
+*.dll
+*.exe
+*.pdb
+*.cache
+
+# Visual Studio / IDE
+Code/.vs/
+*.suo
+*.user
+*.vsidx
+
+# NuGet / Packages
+.packages/
+
+# Runtime logs & user data
+*.log
+Profiles/
+Backups/
+ProfileOptions.json
+MasterOptions.json
+
+.packages/
+Code/Desktop Fences/bin/
+Code/Desktop Fences/obj/
+Win Container.lnk
+*.log
+crash.txt
+startup_error.txt
