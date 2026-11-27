@@ -3,6 +3,8 @@
 
 	<PropertyGroup>
 		<OutputType>WinExe</OutputType>
+		<AssemblyName>WinFences</AssemblyName>
+		<Product>WinFences</Product>
 		<TargetFramework>net8.0-windows7.0</TargetFramework>
 		<RootNamespace>Desktop_Fences</RootNamespace>
 		<Nullable>enable</Nullable>

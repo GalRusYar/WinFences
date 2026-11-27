@@ -31,8 +31,8 @@ namespace Desktop_Fences
         private static readonly Dictionary<string, string> EnToRu = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             // App & Common Buttons
-            ["Desktop Fences +"] = "Desktop Fences +",
-            ["Desktop Fences + Options"] = "Desktop Fences + — Настройки",
+            ["Desktop Fences +"] = "WinFences",
+            ["Desktop Fences + Options"] = "WinFences — Настройки",
             ["Options"] = "Настройки",
             ["Options..."] = "Настройки...",
             ["About..."] = "О программе...",

@@ -299,7 +299,7 @@ namespace Desktop_Fences
 
             var titleText = new System.Windows.Controls.TextBlock
             {
-                Text = "Desktop Fences +",
+                Text = "WinFences",
                 FontFamily = new System.Windows.Media.FontFamily("Segoe UI"),
                 FontSize = 16,
                 FontWeight = System.Windows.FontWeights.Medium,
