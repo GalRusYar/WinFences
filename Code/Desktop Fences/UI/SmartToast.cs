@@ -10,10 +10,11 @@ namespace Desktop_Fences
     public class SmartToast : Window
     {
         private DispatcherTimer _timer;
+        private static readonly System.Collections.Generic.List<SmartToast> _activeToasts = new System.Collections.Generic.List<SmartToast>();
 
         public static void Show(string title, string message)
         {
-            Application.Current.Dispatcher.Invoke(() =>
+            Application.Current?.Dispatcher.Invoke(() =>
             {
                 new SmartToast(title, message).Show();
             });
@@ -29,10 +30,13 @@ namespace Desktop_Fences
             Width = 320;
             Height = 80;
 
-            // Position at bottom right of primary screen
-            var workArea = SystemParameters.WorkArea;
-            Left = workArea.Right - Width - 20;
-            Top = workArea.Bottom - Height - 20;
+            _activeToasts.Add(this);
+            RepositionToasts();
+            Closed += (s, e) =>
+            {
+                _activeToasts.Remove(this);
+                RepositionToasts();
+            };
 
             Border mainBorder = new Border
             {
@@ -43,8 +47,8 @@ namespace Desktop_Fences
             };
 
             StackPanel sp = new StackPanel { Orientation = Orientation.Vertical, VerticalAlignment = VerticalAlignment.Center };
-            sp.Children.Add(new TextBlock { Text = title, FontWeight = FontWeights.Bold, Foreground = Brushes.White, FontSize = 14, Margin = new Thickness(0, 0, 0, 5) });
-            sp.Children.Add(new TextBlock { Text = message, Foreground = new SolidColorBrush(Color.FromRgb(220, 230, 240)), FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis });
+            sp.Children.Add(new TextBlock { Text = LocalizationManager.T(title), FontWeight = FontWeights.Bold, Foreground = Brushes.White, FontSize = 14, Margin = new Thickness(0, 0, 0, 5) });
+            sp.Children.Add(new TextBlock { Text = LocalizationManager.T(message), Foreground = new SolidColorBrush(Color.FromRgb(220, 230, 240)), FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis });
 
             mainBorder.Child = sp;
             Content = mainBorder;
@@ -60,6 +64,17 @@ namespace Desktop_Fences
                 BeginAnimation(OpacityProperty, anim);
             };
             _timer.Start();
+        }
+
+        private static void RepositionToasts()
+        {
+            var workArea = SystemParameters.WorkArea;
+            for (int i = 0; i < _activeToasts.Count; i++)
+            {
+                var toast = _activeToasts[i];
+                toast.Left = workArea.Right - toast.Width - 20;
+                toast.Top = workArea.Bottom - 20 - toast.Height - i * (toast.Height + 10);
+            }
         }
     }
 }

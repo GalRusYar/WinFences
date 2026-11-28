@@ -158,9 +158,8 @@ namespace Desktop_Fences
 
             mainBorder.Child = rootGrid;
             Content = mainBorder;
-            Win11ThemeManager.ApplyDialogGlass(this, mainBorder);
-
             RefreshList();
+            Win11ThemeManager.ApplyDialogGlass(this, mainBorder);
         }
 
         private void RefreshList()
@@ -307,6 +306,7 @@ namespace Desktop_Fences
                 card.Child = row;
                 _listPanel.Children.Add(card);
             }
+            Win11ThemeManager.ApplyDialogThemeOnly(this);
         }
         private Button CreateIconButton(string icon, string tooltip)
         {

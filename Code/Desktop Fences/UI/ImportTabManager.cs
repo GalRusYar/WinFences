@@ -278,11 +278,12 @@ namespace Desktop_Fences
         private static void CreateImportButton(StackPanel parent, string text, string prefix,
             dynamic sourceFence, int? sourceTabIndex, dynamic targetFence, NonActivatingWindow targetWindow, Window importWindow, bool isIndented)
         {
+            var palette = Win11ThemeManager.GetPalette();
             Button btn = new Button
             {
                 HorizontalContentAlignment = HorizontalAlignment.Left,
-                Background = System.Windows.Media.Brushes.White,
-                BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromRgb(218, 220, 224)),
+                Background = palette.CardBgBrush,
+                BorderBrush = palette.BorderBrush,
                 BorderThickness = new Thickness(1),
                 Margin = new Thickness(isIndented ? 20 : 0, 2, 0, 2),
                 Padding = new Thickness(12, 10, 12, 10),
@@ -297,7 +298,7 @@ namespace Desktop_Fences
                 {
                     Text = prefix,
                     FontSize = 12,
-                    Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(120, 120, 120)),
+                    Foreground = palette.TextSecondaryBrush,
                     Margin = new Thickness(0, 0, 8, 0),
                     VerticalAlignment = VerticalAlignment.Center
                 });
@@ -307,15 +308,15 @@ namespace Desktop_Fences
                 Text = text,
                 FontSize = 13,
                 FontWeight = isIndented ? FontWeights.Normal : FontWeights.Medium,
-                Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(32, 33, 36)),
+                Foreground = palette.TextPrimaryBrush,
                 VerticalAlignment = VerticalAlignment.Center
             });
 
             btn.Content = btnContent;
 
-            // Hover Styling
-            btn.MouseEnter += (s, e) => { btn.Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(243, 244, 246)); };
-            btn.MouseLeave += (s, e) => { btn.Background = System.Windows.Media.Brushes.White; };
+            // Theme-aware hover styling
+            btn.MouseEnter += (s, e) => { btn.Background = palette.ControlHoverBgBrush; btn.BorderBrush = palette.AccentBrush; };
+            btn.MouseLeave += (s, e) => { btn.Background = palette.CardBgBrush; btn.BorderBrush = palette.BorderBrush; };
 
             // Logic
             btn.Click += (s, e) =>
@@ -376,8 +377,37 @@ namespace Desktop_Fences
                 // 2. Prepare Target
                 var targetTabs = targetFence.Tabs as JArray ?? new JArray();
 
-                // Deep Clone Items (Critical for safety)
+                // Deep Clone Items and duplicate shortcut files on disk so tabs don't share .lnk/.url files
                 JArray clonedItems = JArray.FromObject(itemsToCopy);
+                string shortcutsDir = ProfileManager.GetProfileFilePath("Shortcuts");
+                if (!System.IO.Directory.Exists(shortcutsDir))
+                    System.IO.Directory.CreateDirectory(shortcutsDir);
+
+                foreach (var token in clonedItems.OfType<JObject>())
+                {
+                    string origRelPath = token["Filename"]?.ToString();
+                    if (string.IsNullOrEmpty(origRelPath)) continue;
+
+                    string origFullPath = System.IO.Path.IsPathRooted(origRelPath)
+                        ? origRelPath
+                        : ProfileManager.GetProfileFilePath(origRelPath);
+
+                    if (System.IO.File.Exists(origFullPath))
+                    {
+                        string ext = System.IO.Path.GetExtension(origFullPath);
+                        string baseName = System.IO.Path.GetFileNameWithoutExtension(origFullPath);
+                        string newFileName = $"{baseName} (Copy){ext}";
+                        string destFullPath = System.IO.Path.Combine(shortcutsDir, newFileName);
+                        int counter = 2;
+                        while (System.IO.File.Exists(destFullPath))
+                        {
+                            newFileName = $"{baseName} (Copy {counter++}){ext}";
+                            destFullPath = System.IO.Path.Combine(shortcutsDir, newFileName);
+                        }
+                        System.IO.File.Copy(origFullPath, destFullPath, false);
+                        token["Filename"] = System.IO.Path.Combine("Shortcuts", newFileName);
+                    }
+                }
 
                 // Create New Tab
                 JObject newTab = new JObject();

@@ -357,7 +357,7 @@ namespace Desktop_Fences
             {
                 if (key != null)
                 {
-                    key.SetValue("", "Create New Fence");
+                    key.SetValue("", LocalizationManager.T("Create New Fence"));
                     key.SetValue("Icon", exePath);
                 }
             }

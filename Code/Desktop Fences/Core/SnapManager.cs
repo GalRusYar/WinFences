@@ -14,6 +14,25 @@ namespace Desktop_Fences
 
         // Recursion guard to prevent the "fighting" loop
         private static bool _isSnapping = false;
+        private static System.Windows.Threading.DispatcherTimer _saveDebounceTimer;
+
+        private static void ScheduleDebouncedSave()
+        {
+            if (_saveDebounceTimer == null)
+            {
+                _saveDebounceTimer = new System.Windows.Threading.DispatcherTimer
+                {
+                    Interval = TimeSpan.FromMilliseconds(300)
+                };
+                _saveDebounceTimer.Tick += (s, e) =>
+                {
+                    _saveDebounceTimer.Stop();
+                    FenceDataManager.SaveFenceData();
+                };
+            }
+            _saveDebounceTimer.Stop();
+            _saveDebounceTimer.Start();
+        }
 
         public static void AddSnapping(NonActivatingWindow win, IDictionary<string, object> fenceData)
         {
@@ -40,7 +59,7 @@ namespace Desktop_Fences
                         win.Top = newTop;
                         fenceData["X"] = newLeft;
                         fenceData["Y"] = newTop;
-                        FenceDataManager.SaveFenceData();
+                        ScheduleDebouncedSave();
                     }
                 }
                 finally
@@ -66,7 +85,7 @@ namespace Desktop_Fences
             // 1. Snap to Other Fences
             foreach (var other in allFences)
             {
-                if (other == current) continue;
+                if (other == current || !other.IsVisible) continue;
 
                 double otherLeft = other.Left;
                 double otherTop = other.Top;
@@ -94,13 +113,14 @@ namespace Desktop_Fences
                 CheckSnap(currentBottom, otherBottom, ref minDeltaY);
             }
 
-            // 2. Snap to Screen Edges (DPI Aware)
-            // We need to get the DPI scale factor. Assuming uniform scaling for simplicity, 
-            // but ideally should be per-monitor.
-            double dpiScale = GetDpiScale(current);
-
+            // 2. Snap to Screen Edges (Per-Monitor DPI Aware)
             foreach (var screen in Screen.AllScreens)
             {
+                var centerPt = new System.Drawing.Point(
+                    screen.Bounds.Left + screen.Bounds.Width / 2,
+                    screen.Bounds.Top + screen.Bounds.Height / 2);
+                double dpiScale = Utility.GetMonitorDpiScale(centerPt);
+
                 // Convert Pixel bounds to WPF Coordinates
                 double sLeft = screen.Bounds.Left / dpiScale;
                 double sTop = screen.Bounds.Top / dpiScale;
@@ -133,21 +153,6 @@ namespace Desktop_Fences
             {
                 minDelta = delta;
             }
-        }
-
-        // Helper to get DPI scaling
-        private static double GetDpiScale(Visual visual)
-        {
-            try
-            {
-                var source = PresentationSource.FromVisual(visual);
-                if (source != null && source.CompositionTarget != null)
-                {
-                    return source.CompositionTarget.TransformToDevice.M11;
-                }
-            }
-            catch { }
-            return 1.0; // Default if fails
         }
     }
 }

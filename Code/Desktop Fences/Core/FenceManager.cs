@@ -89,6 +89,73 @@ namespace Desktop_Fences
 
         // Add near other static fields
         private static TargetChecker _currentTargetChecker;
+        internal static TargetChecker CurrentTargetChecker => _currentTargetChecker ?? (_currentTargetChecker = new TargetChecker(1000));
+
+        private sealed class AttachedClickHandlers
+        {
+            public MouseButtonEventHandler MouseDown;
+            public MouseEventHandler MouseMove;
+            public MouseButtonEventHandler MouseUp;
+            public KeyEventHandler KeyUp;
+        }
+
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<StackPanel, AttachedClickHandlers> _attachedClickHandlers =
+            new System.Runtime.CompilerServices.ConditionalWeakTable<StackPanel, AttachedClickHandlers>();
+
+        private static bool PathsMatch(string pathA, string pathB)
+        {
+            if (string.IsNullOrWhiteSpace(pathA) || string.IsNullOrWhiteSpace(pathB)) return false;
+            if (string.Equals(pathA, pathB, StringComparison.OrdinalIgnoreCase)) return true;
+            try
+            {
+                return string.Equals(System.IO.Path.GetFullPath(pathA), System.IO.Path.GetFullPath(pathB), StringComparison.OrdinalIgnoreCase);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static bool IsOperationCanceledException(Exception ex)
+        {
+            if (ex is System.ComponentModel.Win32Exception w32 && w32.NativeErrorCode == 1223) return true;
+            string msg = ex?.Message ?? "";
+            return msg.IndexOf("canceled", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   msg.IndexOf("отмен", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        private static string ResolveCustomIconFilePath(string rawPath)
+        {
+            if (string.IsNullOrWhiteSpace(rawPath)) return "";
+            return Environment.ExpandEnvironmentVariables(rawPath.Trim().Trim('"'));
+        }
+
+        private static void SetFenceBodyVisibility(NonActivatingWindow win, Visibility visibility)
+        {
+            var dockPanel = Utility.FindFenceDockPanel(win);
+            if (dockPanel == null) return;
+
+            var scrollViewer = dockPanel.Children.OfType<ScrollViewer>().FirstOrDefault();
+            if (scrollViewer != null)
+            {
+                scrollViewer.Visibility = visibility;
+                if (scrollViewer.Content is WrapPanel wpcont)
+                    wpcont.Visibility = visibility;
+            }
+
+            foreach (var tb in dockPanel.Children.OfType<TextBox>())
+            {
+                tb.Visibility = visibility;
+            }
+
+            if (visibility == Visibility.Collapsed && win.Content is Border border && border.Child is Grid overlayGrid)
+            {
+                foreach (var btn in overlayGrid.Children.OfType<Button>())
+                {
+                    btn.Visibility = Visibility.Collapsed;
+                }
+            }
+        }
 
         #region Auto-Hide Fences Engine
         private static DispatcherTimer _masterAutoHideTimer;
@@ -426,8 +493,7 @@ namespace Desktop_Fences
         {
             try
             {
-                var border = fenceWindow.Content as Border;
-                var dockPanel = border?.Child as DockPanel;
+                var dockPanel = Utility.FindFenceDockPanel(fenceWindow);
                 if (dockPanel == null) return;
 
                 // 1. Cleanup Old Bar(s) - Safe Multi-Remove
@@ -723,7 +789,7 @@ namespace Desktop_Fences
                 {
                     try
                     {
-                        CreateFence(fence, _currentTargetChecker ?? new TargetChecker(1000));
+                        CreateFence(fence, CurrentTargetChecker);
                         LogManager.Log(LogManager.LogLevel.Info, LogManager.LogCategory.FenceUpdate,
                             $"Recreated fence: {fence.Title}");
                     }
@@ -876,11 +942,6 @@ namespace Desktop_Fences
 
 
 
-        private static int _registryMonitorTickCount = 0;
-
-
-
-
         // Builds the heart ContextMenu for a fence with consistent items and dynamic state
         // v2.5.4 .183: Swapped Tabs/Delete position for better UX safety
         private static string GetStashDir() => System.IO.Path.Combine(ProfileManager.CurrentProfileDir, "HiddenDesktopShortcuts");
@@ -894,13 +955,17 @@ namespace Desktop_Fences
                 string userDesktop = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
                 string commonDesktop = Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory);
 
-                bool isFromDesktop = string.Equals(fileDir, userDesktop, StringComparison.OrdinalIgnoreCase) ||
-                                     string.Equals(fileDir, commonDesktop, StringComparison.OrdinalIgnoreCase);
-                if (!isFromDesktop) return;
+                string subFolder = null;
+                if (string.Equals(fileDir, userDesktop, StringComparison.OrdinalIgnoreCase))
+                    subFolder = "User";
+                else if (string.Equals(fileDir, commonDesktop, StringComparison.OrdinalIgnoreCase))
+                    subFolder = "Common";
 
-                string stashDir = GetStashDir();
-                System.IO.Directory.CreateDirectory(stashDir);
-                string destPath = System.IO.Path.Combine(stashDir, System.IO.Path.GetFileName(droppedFile));
+                if (subFolder == null) return;
+
+                string stashSubDir = System.IO.Path.Combine(GetStashDir(), subFolder);
+                System.IO.Directory.CreateDirectory(stashSubDir);
+                string destPath = System.IO.Path.Combine(stashSubDir, System.IO.Path.GetFileName(droppedFile));
                 if (!System.IO.File.Exists(destPath))
                 {
                     System.IO.File.Move(droppedFile, destPath);
@@ -909,26 +974,39 @@ namespace Desktop_Fences
             catch { }
         }
 
+        private static void RestoreStashFolderToTarget(string sourceDir, string targetDesktopDir)
+        {
+            if (string.IsNullOrEmpty(sourceDir) || !System.IO.Directory.Exists(sourceDir) || string.IsNullOrEmpty(targetDesktopDir))
+                return;
+
+            foreach (string file in System.IO.Directory.GetFiles(sourceDir))
+            {
+                try
+                {
+                    string destPath = System.IO.Path.Combine(targetDesktopDir, System.IO.Path.GetFileName(file));
+                    if (!System.IO.File.Exists(destPath))
+                    {
+                        System.IO.File.Move(file, destPath);
+                    }
+                }
+                catch { }
+            }
+        }
+
         public static void RestoreStashedDesktopShortcuts()
         {
             try
             {
                 string stashDir = GetStashDir();
                 if (!System.IO.Directory.Exists(stashDir)) return;
-                string userDesktop = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
 
-                foreach (string file in System.IO.Directory.GetFiles(stashDir))
-                {
-                    try
-                    {
-                        string destPath = System.IO.Path.Combine(userDesktop, System.IO.Path.GetFileName(file));
-                        if (!System.IO.File.Exists(destPath))
-                        {
-                            System.IO.File.Move(file, destPath);
-                        }
-                    }
-                    catch { }
-                }
+                string userDesktop = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
+                string commonDesktop = Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory);
+
+                RestoreStashFolderToTarget(System.IO.Path.Combine(stashDir, "User"), userDesktop);
+                RestoreStashFolderToTarget(System.IO.Path.Combine(stashDir, "Common"), commonDesktop);
+                // Legacy flat stash fallback -> user desktop
+                RestoreStashFolderToTarget(stashDir, userDesktop);
             }
             catch { }
         }
@@ -970,7 +1048,7 @@ namespace Desktop_Fences
                     if (win != null)
                     {
                         win.Title = newTitle;
-                        var dp = (win.Content as Border)?.Child as DockPanel;
+                        var dp = Utility.FindFenceDockPanel(win);
                         var lbl = dp?.Children.OfType<Grid>().SelectMany(g => g.Children.OfType<Label>()).FirstOrDefault();
                         if (lbl != null) lbl.Content = newTitle;
                     }
@@ -1199,10 +1277,7 @@ namespace Desktop_Fences
                         }
 
                         // Find specific item by filename
-                        return itemsArray.FirstOrDefault(i => string.Equals(
-                            System.IO.Path.GetFullPath(i["Filename"]?.ToString() ?? ""),
-                            System.IO.Path.GetFullPath(filePath),
-                            StringComparison.OrdinalIgnoreCase));
+                        return itemsArray.FirstOrDefault(i => PathsMatch(i["Filename"]?.ToString(), filePath));
                     }
                     catch { return null; }
                 };
@@ -1276,7 +1351,8 @@ namespace Desktop_Fences
                         try { Process.Start(psi); }
                         catch (Exception ex)
                         {
-                            MessageBoxesManager.ShowOKOnlyMessageBoxForm($"Error running as admin: {ex.Message}", "Error");
+                            if (!IsOperationCanceledException(ex))
+                                MessageBoxesManager.ShowOKOnlyMessageBoxForm($"Error running as admin: {ex.Message}", "Error");
                         }
                     };
 
@@ -1435,7 +1511,7 @@ namespace Desktop_Fences
                                 if (!string.IsNullOrEmpty(wd)) psi.WorkingDirectory = wd;
                             }
                             try { Process.Start(psi); }
-                            catch (Exception ex) { if (!ex.Message.Contains("canceled")) LogManager.Log(LogManager.LogLevel.Error, LogManager.LogCategory.UI, $"Error running as different user: {ex.Message}"); }
+                            catch (Exception ex) { if (!IsOperationCanceledException(ex)) LogManager.Log(LogManager.LogLevel.Error, LogManager.LogCategory.UI, $"Error running as different user: {ex.Message}"); }
                         };
 
                         miAlwaysRunAsDifferentUser.Click += (sender, args) => {
@@ -1473,9 +1549,13 @@ namespace Desktop_Fences
                         if (miAlwaysRunAsDifferentUser != null && iconContextMenu.Items.Contains(miAlwaysRunAsDifferentUser))
                             miAlwaysRunAsDifferentUser.IsChecked = Convert.ToBoolean(currentLiveItem["AlwaysRunAsDifferentUser"] ?? false);
                     }
+
+                    LocalizationManager.TranslateContextMenu(iconContextMenu);
+                    Win11ThemeManager.ApplyFluentContextMenu(iconContextMenu);
                 };
 
-
+                LocalizationManager.TranslateContextMenu(iconContextMenu);
+                Win11ThemeManager.ApplyFluentContextMenu(iconContextMenu);
                 sp.ContextMenu = iconContextMenu;
             }
             catch (Exception ex)
@@ -1526,8 +1606,8 @@ namespace Desktop_Fences
                 // Create a .url file content
                 string urlFileContent = $"[InternetShortcut]\r\nURL={targetUrl}\r\nIconIndex=0\r\n";
 
-                // Write the .url file
-                System.IO.File.WriteAllText(urlFilePath, urlFileContent, System.Text.Encoding.ASCII);
+                // Write the .url file (UTF-8 preserves non-ASCII URLs cleanly)
+                System.IO.File.WriteAllText(urlFilePath, urlFileContent, new System.Text.UTF8Encoding(false));
 
                 LogManager.Log(LogManager.LogLevel.Debug, LogManager.LogCategory.IconHandling, $"Created web link URL file: {urlFilePath} -> {targetUrl}");
             }
@@ -1759,26 +1839,30 @@ namespace Desktop_Fences
             try
             {
                 // Create shortcuts directory if it doesn't exist
-                if (!System.IO.Directory.Exists("Shortcuts"))
+                string shortcutsDir = ProfileManager.GetProfileFilePath("Shortcuts");
+                if (!System.IO.Directory.Exists(shortcutsDir))
                 {
-                    System.IO.Directory.CreateDirectory("Shortcuts");
+                    System.IO.Directory.CreateDirectory(shortcutsDir);
                 }
 
                 // Generate shortcut name from URL
                 Uri uri = new Uri(url);
                 string displayName = uri.Host.Replace("www.", "");
-                string baseShortcutName = System.IO.Path.Combine("Shortcuts", $"{displayName}.url");
-                string shortcutPath = baseShortcutName;
+                string shortcutFileName = $"{displayName}.url";
+                string fullShortcutPath = System.IO.Path.Combine(shortcutsDir, shortcutFileName);
 
                 // Ensure unique filename
                 int counter = 1;
-                while (System.IO.File.Exists(shortcutPath))
+                while (System.IO.File.Exists(fullShortcutPath))
                 {
-                    shortcutPath = System.IO.Path.Combine("Shortcuts", $"{displayName} ({counter++}).url");
+                    shortcutFileName = $"{displayName} ({counter++}).url";
+                    fullShortcutPath = System.IO.Path.Combine(shortcutsDir, shortcutFileName);
                 }
 
-                // Create the URL shortcut file  
-                CreateWebLinkShortcut(url, shortcutPath, displayName);
+                string shortcutPath = System.IO.Path.Combine("Shortcuts", shortcutFileName);
+
+                // Create the URL shortcut file
+                CreateWebLinkShortcut(url, fullShortcutPath, displayName);
 
                 // Create item data for the fence
                 dynamic newItem = new System.Dynamic.ExpandoObject();
@@ -1798,35 +1882,48 @@ namespace Desktop_Fences
                 {
                     // Get the actual fence from FenceDataManager.FenceData
                     dynamic actualFence = FenceDataManager.FenceData[fenceIndex];
-                    var actualItems = actualFence.Items as JArray ?? new JArray();
+                    var actualItems = actualFence.Items as JArray;
+                    if (actualItems == null)
+                    {
+                        actualItems = new JArray();
+                        if (actualFence is JObject jActual) jActual["Items"] = actualItems;
+                        else actualFence.Items = actualItems;
+                    }
 
                     // Handle tabs if enabled
                     bool tabsEnabled = actualFence.TabsEnabled?.ToString().ToLower() == "true";
                     JArray targetList = actualItems;
+                    bool addedToTab = false;
 
                     if (tabsEnabled)
                     {
-                        var tabs = actualFence.Tabs as JArray ?? new JArray();
+                        var tabs = actualFence.Tabs as JArray;
                         int currentTab = Convert.ToInt32(actualFence.CurrentTab?.ToString() ?? "0");
 
-                        if (currentTab >= 0 && currentTab < tabs.Count)
+                        if (tabs != null && currentTab >= 0 && currentTab < tabs.Count)
                         {
                             var activeTab = tabs[currentTab] as JObject;
                             if (activeTab != null)
                             {
-                                var tabItems = activeTab["Items"] as JArray ?? new JArray();
+                                var tabItems = activeTab["Items"] as JArray;
+                                if (tabItems == null)
+                                {
+                                    tabItems = new JArray();
+                                    activeTab["Items"] = tabItems;
+                                }
+                                targetList = tabItems;
+                                newItemDict["DisplayOrder"] = targetList.Count;
                                 tabItems.Add(JObject.FromObject(newItem));
-                                targetList = tabItems; // Mark as target for ordering
+                                addedToTab = true;
                             }
                         }
                     }
-                    else
+
+                    if (!addedToTab)
                     {
+                        newItemDict["DisplayOrder"] = actualItems.Count;
                         actualItems.Add(JObject.FromObject(newItem));
                     }
-
-                    // Set DisplayOrder
-                    newItemDict["DisplayOrder"] = targetList.Count - 1;
 
                     // Save fence data BEFORE creating the icon
                     FenceDataManager.SaveFenceData();
@@ -1966,10 +2063,7 @@ namespace Desktop_Fences
                                             items = currentTab?["Items"] as JArray ?? items;
                                         }
                                     }
-                                    var matchingItem = items.FirstOrDefault(i => string.Equals(
-                                        System.IO.Path.GetFullPath(i["Filename"]?.ToString() ?? ""),
-                                        System.IO.Path.GetFullPath(filePath),
-                                        StringComparison.OrdinalIgnoreCase));
+                                    var matchingItem = items.FirstOrDefault(i => PathsMatch(i["Filename"]?.ToString(), filePath));
                                     if (matchingItem != null)
                                     {
                                         bool currentValue = Convert.ToBoolean(matchingItem["AlwaysRunAsAdmin"] ?? false);
@@ -2013,10 +2107,7 @@ namespace Desktop_Fences
                                             items = currentTab?["Items"] as JArray ?? items;
                                         }
                                     }
-                                    var matchingItem = items.FirstOrDefault(i => string.Equals(
-                                        System.IO.Path.GetFullPath(i["Filename"]?.ToString() ?? ""),
-                                        System.IO.Path.GetFullPath(filePath),
-                                        StringComparison.OrdinalIgnoreCase));
+                                    var matchingItem = items.FirstOrDefault(i => PathsMatch(i["Filename"]?.ToString(), filePath));
                                     if (matchingItem != null)
                                     {
                                         miAlwaysAdmin.IsChecked = Convert.ToBoolean(matchingItem["AlwaysRunAsAdmin"] ?? false);
@@ -2032,8 +2123,9 @@ namespace Desktop_Fences
                 };
                 iconContextMenu.Items.Add(miAlwaysAdmin);
 
-
-          sp.ContextMenu = iconContextMenu;
+                LocalizationManager.TranslateContextMenu(iconContextMenu);
+                Win11ThemeManager.ApplyFluentContextMenu(iconContextMenu);
+                sp.ContextMenu = iconContextMenu;
             }
             catch (Exception ex)
             {
@@ -2285,31 +2377,13 @@ namespace Desktop_Fences
                         else if (propertyName == "IsRolled")
                         {
                             bool isRolled = value?.ToLower() == "true";
-                            double targetHeight = isRolled ? 28 : Convert.ToDouble(actualFence.UnrolledHeight?.ToString() ?? "130"); //rolled height
+                            double targetHeight = isRolled ? 28 : Utility.TryParseDoubleInvariant(actualFence.UnrolledHeight, 130); //rolled height
                             var heightAnimation = new DoubleAnimation(win.Height, targetHeight, TimeSpan.FromSeconds(0.3))
                             {
                                 EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseInOut }
                             };
                             win.BeginAnimation(Window.HeightProperty, heightAnimation);
-                            // Update WrapPanel visibility
-                            var border = win.Content as Border;
-                            if (border != null)
-                            {
-                                var dockPanel = border.Child as DockPanel;
-                                if (dockPanel != null)
-                                {
-                                    var scrollViewer = dockPanel.Children.OfType<ScrollViewer>().FirstOrDefault();
-                                    if (scrollViewer != null)
-                                    {
-                                        var wpcont = scrollViewer.Content as WrapPanel;
-                                        if (wpcont != null)
-                                        {
-                                            wpcont.Visibility = isRolled ? Visibility.Collapsed : Visibility.Visible;
-                                            LogManager.Log(LogManager.LogLevel.Info, LogManager.LogCategory.FenceUpdate, $"Set WrapPanel visibility to {(isRolled ? "Collapsed" : "Visible")} for fence '{actualFence.Title}'");
-                                        }
-                                    }
-                                }
-                            }
+                            SetFenceBodyVisibility(win, isRolled ? Visibility.Collapsed : Visibility.Visible);
                             LogManager.Log(LogManager.LogLevel.Info, LogManager.LogCategory.FenceUpdate, $"Set height to {targetHeight} for fence '{actualFence.Title}' (IsRolled={isRolled})");
                         }
                         else if (propertyName == "UnrolledHeight")
@@ -2462,7 +2536,7 @@ namespace Desktop_Fences
 
                 System.Windows.Application.Current.Dispatcher.BeginInvoke(new Action(() =>
                 {
-                    CreateFence(updatedFence, new TargetChecker(1000));
+                    CreateFence(updatedFence, CurrentTargetChecker);
                 }));
             }
             catch (Exception ex)
@@ -2480,8 +2554,7 @@ namespace Desktop_Fences
         {
             try
             {
-                var border = fenceWindow.Content as Border;
-                var dockPanel = border?.Child as DockPanel;
+                var dockPanel = Utility.FindFenceDockPanel(fenceWindow);
                 if (dockPanel == null) return;
 
                 // 1. CAPTURE SCROLL STATE
@@ -2687,8 +2760,12 @@ namespace Desktop_Fences
                     {
                         miMoveLeft.IsEnabled = capturedIndex > 0;
                         miMoveRight.IsEnabled = capturedIndex < tabs.Count - 1;
+                        LocalizationManager.TranslateContextMenu(tabContextMenu);
+                        Win11ThemeManager.ApplyFluentContextMenu(tabContextMenu);
                     };
 
+                    LocalizationManager.TranslateContextMenu(tabContextMenu);
+                    Win11ThemeManager.ApplyFluentContextMenu(tabContextMenu);
                     tabButton.ContextMenu = tabContextMenu;
                     tabStack.Children.Add(tabButton);
                 }
@@ -2862,8 +2939,7 @@ namespace Desktop_Fences
                 LogManager.Log(LogManager.LogLevel.Debug, LogManager.LogCategory.UI, $"RenameTab called for fence '{fence.Title}', tab {tabIndex}");
 
                 // 1. Find the main DockPanel
-                var border = fenceWindow.Content as Border;
-                var dockPanel = border?.Child as DockPanel;
+                var dockPanel = Utility.FindFenceDockPanel(fenceWindow);
                 if (dockPanel == null) return;
 
                 // 2. FIX: Find the new Grid Container first (Tag: TAB_STRIP_CONTAINER)
@@ -3601,8 +3677,7 @@ namespace Desktop_Fences
         {
             try
             {
-                var border = fenceWindow.Content as Border;
-                var dockPanel = border?.Child as DockPanel;
+                var dockPanel = Utility.FindFenceDockPanel(fenceWindow);
                 if (dockPanel == null) return;
 
                 // 1. Find the Container (Grid)
@@ -3691,9 +3766,7 @@ namespace Desktop_Fences
         {
             try
             {
-                var border = fenceWindow.Content as Border;
-                if (border == null) return;
-                var dockPanel = border.Child as DockPanel;
+                var dockPanel = Utility.FindFenceDockPanel(fenceWindow);
                 if (dockPanel == null) return;
                 var tabStrip = dockPanel.Children.OfType<StackPanel>().FirstOrDefault(sp => sp.Orientation == Orientation.Horizontal && sp.Height == 20);
                 if (tabStrip == null) return;
@@ -3812,7 +3885,7 @@ namespace Desktop_Fences
                     if (!fenceDict.ContainsKey("IsRolled")) { fenceDict["IsRolled"] = "false"; jsonModified = true; }
                     if (!fenceDict.ContainsKey("UnrolledHeight"))
                     {
-                        double height = fenceDict.ContainsKey("Height") ? Convert.ToDouble(fenceDict["Height"]) : 130;
+                        double height = fenceDict.ContainsKey("Height") ? Utility.TryParseDoubleInvariant(fenceDict["Height"], 130) : 130;
                         fenceDict["UnrolledHeight"] = height;
                         jsonModified = true;
                     }
@@ -3901,110 +3974,9 @@ namespace Desktop_Fences
 
         public static void LoadAndCreateFences(TargetChecker targetChecker)
         {
-            // CRITICAL FIX: Load settings EARLY so the single instance check knows the user's preference
+            // Load active profile data & settings (single-instance enforcement is handled early in App.xaml.cs)
             FenceDataManager.Initialize();
             SettingsManager.LoadSettings();
-
-            // === PRE-FLIGHT CHECK FOR SINGLE INSTANCE SETTING ===
-            // Directly read JSON to ensure we get the active profile's preference before UI fully boots
-            bool disableSingleInstance = SettingsManager.DisableSingleInstance;
-            try
-            {
-                string baseDir = System.IO.Path.GetDirectoryName(Assembly.GetEntryAssembly().Location);
-                string optionsPath = System.IO.Path.Combine(baseDir, "options.json"); // Legacy fallback
-                string masterOptionsPath = System.IO.Path.Combine(baseDir, "MasterOptions.json");
-
-                if (System.IO.File.Exists(masterOptionsPath))
-                {
-                    optionsPath = masterOptionsPath;
-                }
-                else
-                {
-                    string activeProfilePath = System.IO.Path.Combine(baseDir, "ActiveProfile.txt");
-                    if (System.IO.File.Exists(activeProfilePath))
-                    {
-                        string activeProfile = System.IO.File.ReadAllText(activeProfilePath).Trim();
-                        string profileOptionsPath = System.IO.Path.Combine(baseDir, "Profiles", activeProfile, "options.json");
-                        if (System.IO.File.Exists(profileOptionsPath))
-                        {
-                            optionsPath = profileOptionsPath;
-                        }
-                    }
-                }
-
-                if (System.IO.File.Exists(optionsPath))
-                {
-                    string jsonContent = System.IO.File.ReadAllText(optionsPath);
-                    var jObj = JObject.Parse(jsonContent);
-                    if (jObj["DisableSingleInstance"] != null)
-                    {
-                        disableSingleInstance = jObj["DisableSingleInstance"].Value<bool>();
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                LogManager.Log(LogManager.LogLevel.Warn, LogManager.LogCategory.General, $"Pre-flight check failed: {ex.Message}");
-            }
-
-            // === SINGLE INSTANCE CHECK (WITH DISABLE OPTION) ===
-            try
-            {
-                // Check if single instance enforcement is disabled
-                if (disableSingleInstance)
-                {
-                    LogManager.Log(LogManager.LogLevel.Info, LogManager.LogCategory.General,
-                        "SingleInstance: Single instance enforcement disabled. Multiple instances allowed.");
-                }
-                else
-                {
-                    // Small delay to ensure process visibility
-                    System.Threading.Thread.Sleep(100);
-
-                    Process currentProcess = Process.GetCurrentProcess();
-                    string processName = Path.GetFileNameWithoutExtension(currentProcess.ProcessName);
-                    Process[] allInstances = Process.GetProcessesByName(processName);
-
-                    // Check if this is a duplicate instance
-                    if (allInstances.Length > 1)
-                    {
-                        LogManager.Log(LogManager.LogLevel.Info, LogManager.LogCategory.General,
-                            $"SingleInstance: Duplicate instance detected. Found {allInstances.Length} instances. Writing trigger and exiting.");
-
-                        // Write registry trigger for the original instance
-                        bool registryWritten = RegistryHelper.WriteTrigger();
-
-                        if (registryWritten)
-                        {
-                            LogManager.Log(LogManager.LogLevel.Info, LogManager.LogCategory.General,
-                                "SingleInstance: Registry trigger written successfully. Exiting duplicate instance.");
-                        }
-                        else
-                        {
-                            LogManager.Log(LogManager.LogLevel.Warn, LogManager.LogCategory.General,
-                                "SingleInstance: Failed to write registry trigger. Still exiting duplicate instance.");
-                        }
-
-                        Environment.Exit(0);
-                        return;
-                    }
-
-                    LogManager.Log(LogManager.LogLevel.Info, LogManager.LogCategory.General,
-                        "SingleInstance: This is the first instance. Continuing with normal startup.");
-                }
-            }
-            catch (Exception ex)
-            {
-                LogManager.Log(LogManager.LogLevel.Error, LogManager.LogCategory.General,
-                    $"SingleInstance: Error in single instance check: {ex.Message}. Continuing startup.");
-            }
-
-
-
-
-
-            // REMOVED: Legacy path override. 
-            // FenceDataManager.Initialize() now sets the correct Profile path internally.
 
             // Below added for reload function
             _currentTargetChecker = targetChecker;
@@ -4449,31 +4421,11 @@ namespace Desktop_Fences
             };
 
 
-            //  Add heart symbol in top-left corner
-            string MenuSymbol = "♥";
-
-            if (SettingsManager.MenuIcon == 0)
-            {
-                MenuSymbol = "♥";
-              
-            }
-            else if (SettingsManager.MenuIcon == 1)
-            {
-                MenuSymbol = "☰";
-            }
-            else if (SettingsManager.MenuIcon == 2)
-            {
-                MenuSymbol = "≣";
-            }
-            else if (SettingsManager.MenuIcon == 3)
-            {
-                MenuSymbol = "𓃑";
-            }
-
+            // Add menu icon in top-left corner
             TextBlock heart = new TextBlock
             {
                 Name = "FenceMenuIcon",
-                Text = "☰",
+                Text = Utility.GetMenuSymbol(),
                 FontSize = 16,
                 Foreground = System.Windows.Media.Brushes.White,
                 Margin = new Thickness(8, 3, 0, 0),
@@ -4554,33 +4506,11 @@ namespace Desktop_Fences
             // Add a protection symbol in top-right corner
 
 
-            string LockSymbol = "🛡️";
-
-            if (SettingsManager.LockIcon == 0)
-            {
-                LockSymbol = "🛡️";
-            }
-            else if (SettingsManager.LockIcon == 1)
-            {
-                LockSymbol = "🔑";
-            }
-            else if (SettingsManager.LockIcon == 2)
-            {
-                LockSymbol = "🔐";
-            }
-            else if (SettingsManager.LockIcon == 3)
-            {
-                LockSymbol = "🔒";
-            }
-
-            //MessageBox.Show(SettingsManager.LockIcon +" " + LockSymbol.ToString());
-
-
             bool initialLocked = fence.IsLocked?.ToString().ToLower() == "true";
             TextBlock lockIcon = new TextBlock
             {
                 Name = "FenceLockIcon",
-                Text = initialLocked ? "🔒" : "🔓",
+                Text = Utility.GetLockSymbol(initialLocked),
                 FontSize = 14,
                 Foreground = initialLocked ? System.Windows.Media.Brushes.Red : System.Windows.Media.Brushes.White,
                 Margin = new Thickness(0, 4, 6, 0),
@@ -4934,25 +4864,7 @@ namespace Desktop_Fences
                     LogManager.Log(LogManager.LogLevel.Info, LogManager.LogCategory.FenceCreation, $"Applied rolled-up state for fence '{fence.Title}' on load: Height={targetHeight}");
                 }
                 win.Height = targetHeight;
-                // Apply WrapPanel visibility
-                var border = win.Content as Border;
-                if (border != null)
-                {
-                    var dockPanel = border.Child as DockPanel;
-                    if (dockPanel != null)
-                    {
-                        var scrollViewer = dockPanel.Children.OfType<ScrollViewer>().FirstOrDefault();
-                        if (scrollViewer != null)
-                        {
-                            var wpcont = scrollViewer.Content as WrapPanel;
-                            if (wpcont != null)
-                            {
-                                wpcont.Visibility = isRolled ? Visibility.Collapsed : Visibility.Visible;
-                                LogManager.Log(LogManager.LogLevel.Debug, LogManager.LogCategory.FenceCreation, $"Set initial WrapPanel visibility to {(isRolled ? "Collapsed" : "Visible")} for fence '{fence.Title}'");
-                            }
-                        }
-                    }
-                }
+                SetFenceBodyVisibility(win, isRolled ? Visibility.Collapsed : Visibility.Visible);
                 if (isHidden)
                 {
                     win.Visibility = Visibility.Hidden;
@@ -4997,8 +4909,8 @@ namespace Desktop_Fences
 
                     double newHeight = e.NewSize.Height;
                     double newWidth = e.NewSize.Width;
-                    double oldHeight = Convert.ToDouble(currentFence.Height?.ToString() ?? "0");
-                    double oldUnrolledHeight = Convert.ToDouble(currentFence.UnrolledHeight?.ToString() ?? "0");
+                    double oldHeight = Utility.TryParseDoubleInvariant(currentFence.Height, 0);
+                    double oldUnrolledHeight = Utility.TryParseDoubleInvariant(currentFence.UnrolledHeight, 0);
                     bool isRolled = currentFence.IsRolled?.ToString().ToLower() == "true";
 
                     // Update Width and Height with the actual new values
@@ -5029,8 +4941,8 @@ namespace Desktop_Fences
                  //   MessageBox.Show("Debug: SizeChanged handler called. Saving fence data.");
                     FenceDataManager.SaveFenceData();
                     var verifyFence = FenceDataManager.FenceData.FirstOrDefault(f => f.Id?.ToString() == fenceId);
-                    double verifyHeight = Convert.ToDouble(verifyFence.Height?.ToString() ?? "0");
-                    double verifyUnrolled = Convert.ToDouble(verifyFence.UnrolledHeight?.ToString() ?? "0");
+                    double verifyHeight = Utility.TryParseDoubleInvariant(verifyFence?.Height, 0);
+                    double verifyUnrolled = Utility.TryParseDoubleInvariant(verifyFence?.UnrolledHeight, 0);
 
                 }
                 else
@@ -5063,8 +4975,7 @@ namespace Desktop_Fences
                 if (isOverlayActive == turnOn) return; // Prevent redundant drawing
                 isOverlayActive = turnOn;
 
-                var borderNode = win.Content as Border;
-                var dockNode = borderNode?.Child as DockPanel;
+                var dockNode = Utility.FindFenceDockPanel(win);
                 var scrollNode = dockNode?.Children.OfType<ScrollViewer>().FirstOrDefault();
                 var wpNode = scrollNode?.Content as WrapPanel;
 
@@ -5773,85 +5684,9 @@ namespace Desktop_Fences
 
 
 
-            // --- STEP 4 START: Configure and Add Events ---
+            // --- STEP 4 START: Configure TitleBox ---
             titletb.HorizontalContentAlignment = HorizontalAlignment.Center;
             titletb.Visibility = Visibility.Collapsed;
-
-            // 1. Handle Keys (Enter = Save, Escape = Cancel)
-            titletb.KeyDown += (sender, e) =>
-            {
-                if (e.Key == Key.Enter)
-                {
-                    string originalTitle = fence.Title.ToString();
-                    string newTitle = titletb.Text;
-                    string finalTitle = InterCore.ProcessTitleChange(fence, newTitle, originalTitle);
-
-                    // Update LIVE Data
-                    string id = fence.Id?.ToString();
-                    var liveFence = GetFenceData().FirstOrDefault(f => f.Id?.ToString() == id);
-
-                    if (liveFence != null)
-                    {
-                        if (liveFence is Newtonsoft.Json.Linq.JObject jFence)
-                            jFence["Title"] = finalTitle;
-                        else
-                            liveFence.Title = finalTitle;
-                        fence.Title = finalTitle;
-                    }
-
-                    titlelabel.Content = finalTitle;
-                    win.Title = finalTitle;
-                    titletb.Visibility = Visibility.Collapsed;
-                    titlelabel.Visibility = Visibility.Visible;
-
-                    FenceDataManager.SaveFenceData();
-                    win.EndKeyboardInteractiveEdit();
-                }
-                else if (e.Key == Key.Escape)
-                {
-                    // ESCAPE: Cancel and Revert
-                    titletb.Text = fence.Title.ToString();
-                    titletb.Visibility = Visibility.Collapsed;
-                    titlelabel.Visibility = Visibility.Visible;
-                    win.EndKeyboardInteractiveEdit();
-                    e.Handled = true;
-
-                    LogManager.Log(LogManager.LogLevel.Debug, LogManager.LogCategory.UI, "Rename cancelled via Escape");
-                    }
-                }
-                ;
-
-            // 2. Handle Focus Loss (Save when clicking away)
-            titletb.LostFocus += (sender, e) =>
-            {
-                // If invisible, we already handled it (e.g. via Escape)
-                if (titletb.Visibility != Visibility.Visible) return;
-
-                string originalTitle = fence.Title.ToString();
-                string newTitle = titletb.Text;
-                string finalTitle = InterCore.ProcessTitleChange(fence, newTitle, originalTitle);
-
-                string id = fence.Id?.ToString();
-                var liveFence = GetFenceData().FirstOrDefault(f => f.Id?.ToString() == id);
-
-                if (liveFence != null)
-                {
-                    if (liveFence is Newtonsoft.Json.Linq.JObject jFence)
-                        jFence["Title"] = finalTitle;
-                    else
-                        liveFence.Title = finalTitle;
-                    fence.Title = finalTitle;
-                }
-
-                titlelabel.Content = finalTitle;
-                win.Title = finalTitle;
-                titletb.Visibility = Visibility.Collapsed;
-                titlelabel.Visibility = Visibility.Visible;
-
-                FenceDataManager.SaveFenceData();
-                win.EndKeyboardInteractiveEdit();
-                LogManager.Log(LogManager.LogLevel.Debug, LogManager.LogCategory.UI, $"Rename saved via LostFocus: {finalTitle}");
-            };
             // --- STEP 4 END ---
 
 
@@ -5918,7 +5753,7 @@ namespace Desktop_Fences
                     }
                     bool isRolled = currentFence.IsRolled?.ToString().ToLower() == "true";
                     // Get fence data height (always accurate from SizeChanged handler)
-                    double fenceHeight = Convert.ToDouble(currentFence.Height?.ToString() ?? "130");
+                    double fenceHeight = Utility.TryParseDoubleInvariant(currentFence.Height, 130);
                     double windowHeight = win.Height;
                     // DebugLog("SYNC_CHECK", fenceId, $"Before sync - FenceHeight:{fenceHeight:F1} | WindowHeight:{windowHeight:F1} | IsRolled:{isRolled}");
                     if (!isRolled)
@@ -5935,7 +5770,7 @@ namespace Desktop_Fences
                         // WPF layout data is stale. We reject it and use the last known good UnrolledHeight.
                         if (currentHeight <= 35)
                         {
-                            currentHeight = Convert.ToDouble(currentFence.UnrolledHeight?.ToString() ?? "130");
+                            currentHeight = Utility.TryParseDoubleInvariant(currentFence.UnrolledHeight, 130);
                             if (currentHeight <= 35) currentHeight = 130; // Ultimate fallback
                         }
 
@@ -5959,26 +5794,7 @@ namespace Desktop_Fences
                         };
                         heightAnimation.Completed += (animSender, animArgs) =>
                         {
-                            // DebugLog("ANIMATION", fenceId, "ROLLUP animation completed");
-                            // Update WrapPanel visibility
-                            var border = win.Content as Border;
-                            if (border != null)
-                            {
-                                var dockPanel = border.Child as DockPanel;
-                                if (dockPanel != null)
-                                {
-                                    var scrollViewer = dockPanel.Children.OfType<ScrollViewer>().FirstOrDefault();
-                                    if (scrollViewer != null)
-                                    {
-                                        var wpcont = scrollViewer.Content as WrapPanel;
-                                        if (wpcont != null)
-                                        {
-                                            wpcont.Visibility = Visibility.Collapsed;
-                                            // DebugLog("UI", fenceId, "Set WrapPanel visibility to Collapsed");
-                                        }
-                                    }
-                                }
-                            }
+                            SetFenceBodyVisibility(win, Visibility.Collapsed);
                             _fencesInTransition.Remove(fenceId);
 
                             // FIX: Release animation lock so manual resizes track correctly later
@@ -5991,7 +5807,7 @@ namespace Desktop_Fences
                     else
                     {
                         // ROLLDOWN: Roll down to UnrolledHeight
-                        double unrolledHeight = Convert.ToDouble(currentFence.UnrolledHeight?.ToString() ?? "130");
+                        double unrolledHeight = Utility.TryParseDoubleInvariant(currentFence.UnrolledHeight, 130);
                         // // DebugLog("ACTION", fenceId, $"Starting ROLLDOWN to {unrolledHeight:F1}");
                         _fencesInTransition.Add(fenceId);
                         // DebugLog("TRANSITION", fenceId, "Added to transition state");
@@ -6010,26 +5826,7 @@ namespace Desktop_Fences
                         };
                         heightAnimation.Completed += (animSender, animArgs) =>
                         {
-                            // DebugLog("ANIMATION", fenceId, "ROLLDOWN animation completed");
-                            // Update WrapPanel visibility
-                            var border = win.Content as Border;
-                            if (border != null)
-                            {
-                                var dockPanel = border.Child as DockPanel;
-                                if (dockPanel != null)
-                                {
-                                    var scrollViewer = dockPanel.Children.OfType<ScrollViewer>().FirstOrDefault();
-                                    if (scrollViewer != null)
-                                    {
-                                        var wpcont = scrollViewer.Content as WrapPanel;
-                                        if (wpcont != null)
-                                        {
-                                            wpcont.Visibility = Visibility.Visible;
-                                            // DebugLog("UI", fenceId, "Set WrapPanel visibility to Visible");
-                                        }
-                                    }
-                                }
-                            }
+                            SetFenceBodyVisibility(win, Visibility.Visible);
                             _fencesInTransition.Remove(fenceId);
 
                             // FIX: Release animation lock and force real height so SizeChanged updates the JSON properly
@@ -6080,104 +5877,6 @@ namespace Desktop_Fences
                     }
                 }
             };
-
-
-
-            titletb.KeyDown += (sender, e) =>
-            {
-                if (e.Key == Key.Enter)
-                {
-                    string originalTitle = fence.Title.ToString();
-                    string newTitle = titletb.Text;
-
-                    // Process through InterCore for special triggers
-                    string finalTitle = InterCore.ProcessTitleChange(fence, newTitle, originalTitle);
-
-                    // --- FIX START: Update LIVE Data ---
-                    // Get the ID to find the fresh object in the global list
-                    string id = fence.Id?.ToString();
-                    var liveFence = GetFenceData().FirstOrDefault(f => f.Id?.ToString() == id);
-
-                    if (liveFence != null)
-                    {
-                        // Update the live object in the list
-                        // Handle both JObject (JSON) and ExpandoObject (New Fence)
-                        if (liveFence is Newtonsoft.Json.Linq.JObject jFence)
-                            jFence["Title"] = finalTitle;
-                        else
-                            liveFence.Title = finalTitle;
-
-                        // Also update the local reference just in case
-                        fence.Title = finalTitle;
-                    }
-                    // --- FIX END ---
-
-                    // Update UI
-                    titlelabel.Content = finalTitle;
-                    win.Title = finalTitle;
-                    titletb.Visibility = Visibility.Collapsed;
-                    titlelabel.Visibility = Visibility.Visible;
-
-                    // Save the global list which now contains the updated title
-                    FenceDataManager.SaveFenceData();
-
-                    win.ShowActivated = false;
-                    LogManager.Log(LogManager.LogLevel.Debug, LogManager.LogCategory.FenceCreation, $"Exited edit mode via Enter, final title for fence: {finalTitle}");
-                    win.Focus();
-                }
-                else if (e.Key == Key.Escape)
-                {
-                    // FIX: ESCAPE Logic (Cancel)
-                    titletb.Text = fence.Title.ToString(); // Revert text
-                    titletb.Visibility = Visibility.Collapsed;
-                    titlelabel.Visibility = Visibility.Visible;
-
-                    Keyboard.ClearFocus(); // Drop focus
-                    win.ShowActivated = false;
-                    e.Handled = true;
-
-                    LogManager.Log(LogManager.LogLevel.Debug, LogManager.LogCategory.UI, "Rename cancelled via Escape");
-                }
-            };
-
-            // 2. Handle Focus Loss (Auto-Save)
-            titletb.LostFocus += (sender, e) =>
-            {
-                // Don't save if we are cancelling (Escape key handles UI)
-                if (titletb.Visibility != Visibility.Visible) return;
-
-                string originalTitle = fence.Title.ToString();
-                string newTitle = titletb.Text;
-                string finalTitle = InterCore.ProcessTitleChange(fence, newTitle, originalTitle);
-
-                string id = fence.Id?.ToString();
-                var liveFence = FenceDataManager.FenceData.FirstOrDefault(f => f.Id?.ToString() == id);
-
-                if (liveFence != null)
-                {
-                    IDictionary<string, object> fenceDict = liveFence as IDictionary<string, object> ??
-                        ((JObject)liveFence).ToObject<IDictionary<string, object>>();
-                    fenceDict["Title"] = finalTitle;
-
-                    int index = FenceDataManager.FenceData.IndexOf(liveFence);
-                    if (index >= 0) FenceDataManager.FenceData[index] = JObject.FromObject(fenceDict);
-
-                    fence.Title = finalTitle;
-                }
-
-                titlelabel.Content = finalTitle;
-                win.Title = finalTitle;
-                titletb.Visibility = Visibility.Collapsed;
-                titlelabel.Visibility = Visibility.Visible;
-
-                FenceDataManager.SaveFenceData();
-
-                win.ShowActivated = false;
-                LogManager.Log(LogManager.LogLevel.Debug, LogManager.LogCategory.UI, $"Rename saved via LostFocus: {finalTitle}");
-            };
-
-
-
 
 
 
@@ -6457,9 +6156,11 @@ namespace Desktop_Fences
                             // --- DATA FENCE LOGIC ---
                             if (fence.ItemsType?.ToString() == "Data")
                             {
-                                if (!System.IO.Directory.Exists("Shortcuts")) System.IO.Directory.CreateDirectory("Shortcuts");
-                                string baseShortcutName = System.IO.Path.Combine("Shortcuts", System.IO.Path.GetFileName(droppedFile));
-                                string shortcutName = baseShortcutName;
+                                string shortcutsDir = ProfileManager.GetProfileFilePath("Shortcuts");
+                                if (!System.IO.Directory.Exists(shortcutsDir)) System.IO.Directory.CreateDirectory(shortcutsDir);
+                                string baseFileNameOnly = System.IO.Path.GetFileName(droppedFile);
+                                string shortcutName = System.IO.Path.Combine("Shortcuts", baseFileNameOnly);
+                                string shortcutFullPath = System.IO.Path.Combine(shortcutsDir, baseFileNameOnly);
                                 int counter = 1;
 
                                 bool isDroppedShortcut = System.IO.Path.GetExtension(droppedFile).ToLower() == ".lnk";
@@ -6509,16 +6210,21 @@ namespace Desktop_Fences
                                 if (!isDroppedShortcut && !isDroppedUrlFile)
                                 {
                                     // CASE A: Creating new shortcut from raw file/folder
-                                    shortcutName = baseShortcutName + ".lnk";
-                                    while (System.IO.File.Exists(shortcutName))
+                                    string nameNoExt = System.IO.Path.GetFileNameWithoutExtension(droppedFile);
+                                    if (string.IsNullOrEmpty(nameNoExt)) nameNoExt = baseFileNameOnly;
+                                    string lnkFileName = nameNoExt + ".lnk";
+                                    shortcutFullPath = System.IO.Path.Combine(shortcutsDir, lnkFileName);
+                                    while (System.IO.File.Exists(shortcutFullPath))
                                     {
-                                        shortcutName = System.IO.Path.Combine("Shortcuts", $"{System.IO.Path.GetFileNameWithoutExtension(droppedFile)} ({counter++}).lnk");
+                                        lnkFileName = $"{nameNoExt} ({counter++}).lnk";
+                                        shortcutFullPath = System.IO.Path.Combine(shortcutsDir, lnkFileName);
                                     }
+                                    shortcutName = System.IO.Path.Combine("Shortcuts", lnkFileName);
 
                                     try
                                     {
                                         WshShell shell = new WshShell();
-                                        IWshShortcut shortcut = (IWshShortcut)shell.CreateShortcut(shortcutName);
+                                        IWshShortcut shortcut = (IWshShortcut)shell.CreateShortcut(shortcutFullPath);
                                         shortcut.TargetPath = droppedFile;
                                         if (isFolder) shortcut.WorkingDirectory = droppedFile;
                                         shortcut.Save();
@@ -6528,33 +6234,19 @@ namespace Desktop_Fences
                                 else
                                 {
                                     // CASE B: Copying existing shortcut (LNK or URL)
-                                    // FIX: Determine correct extension based on type
-                                    // If it's a Web Link, MUST remain .url. If it's a Shortcut, MUST remain .lnk.
                                     string ext = isWebLink ? ".url" : ".lnk";
+                                    string nameNoExt = System.IO.Path.GetFileNameWithoutExtension(droppedFile);
+                                    string currentFileName = nameNoExt + ext;
+                                    shortcutFullPath = System.IO.Path.Combine(shortcutsDir, currentFileName);
 
-                                    // Ensure base name has correct extension
-                                    if (!baseShortcutName.EndsWith(ext, StringComparison.OrdinalIgnoreCase))
-                                        baseShortcutName = System.IO.Path.ChangeExtension(baseShortcutName, ext);
-
-                                    shortcutName = baseShortcutName;
-
-                                    // Handle Duplicates while preserving extension
-                                    while (System.IO.File.Exists(shortcutName))
+                                    while (System.IO.File.Exists(shortcutFullPath))
                                     {
-                                        string nameNoExt = System.IO.Path.GetFileNameWithoutExtension(droppedFile);
-                                        shortcutName = System.IO.Path.Combine("Shortcuts", $"{nameNoExt} ({counter++}){ext}");
+                                        currentFileName = $"{nameNoExt} ({counter++}){ext}";
+                                        shortcutFullPath = System.IO.Path.Combine(shortcutsDir, currentFileName);
                                     }
+                                    shortcutName = System.IO.Path.Combine("Shortcuts", currentFileName);
 
-                                    if (isWebLink)
-                                    {
-                                        // FIX: Never rewrite .url files on drop. This destroys custom game/app icons (Steam/Spotify).
-                                        // ALWAYS copy the original file exactly as-is to preserve IconFile and IconIndex properties.
-                                        System.IO.File.Copy(droppedFile, shortcutName, true);
-                                    }
-                                    else
-                                    {
-                                        System.IO.File.Copy(droppedFile, shortcutName, true);
-                                    }
+                                    System.IO.File.Copy(droppedFile, shortcutFullPath, true);
                                 }
 
                                 dynamic newItem = new System.Dynamic.ExpandoObject();
@@ -6574,28 +6266,40 @@ namespace Desktop_Fences
                                 // TABS FEATURE: Get fresh fence data
                                 string fenceId = fence.Id?.ToString();
                                 var freshFence = FenceDataManager.FenceData.FirstOrDefault(f => f.Id?.ToString() == fenceId);
+                                dynamic targetFenceObj = freshFence ?? fence;
                                 JArray items = null;
-                                bool tabsEnabled = fence.TabsEnabled?.ToString().ToLower() == "true";
+                                bool tabsEnabled = targetFenceObj.TabsEnabled?.ToString().ToLower() == "true";
                                 bool addedToTab0 = false;
 
-                                if (tabsEnabled && freshFence != null)
+                                if (tabsEnabled)
                                 {
-                                    int currentTab = Convert.ToInt32(freshFence.CurrentTab?.ToString() ?? "0");
-                                    var tabs = freshFence.Tabs as JArray ?? new JArray();
-                                    if (currentTab >= 0 && currentTab < tabs.Count)
+                                    int currentTab = Convert.ToInt32(targetFenceObj.CurrentTab?.ToString() ?? "0");
+                                    var tabs = targetFenceObj.Tabs as JArray;
+                                    if (tabs != null && currentTab >= 0 && currentTab < tabs.Count)
                                     {
                                         var activeTab = tabs[currentTab] as JObject;
                                         if (activeTab != null)
                                         {
-                                            items = activeTab["Items"] as JArray ?? new JArray();
+                                            items = activeTab["Items"] as JArray;
+                                            if (items == null)
+                                            {
+                                                items = new JArray();
+                                                activeTab["Items"] = items;
+                                            }
                                             addedToTab0 = (currentTab == 0);
                                         }
                                     }
-                                    if (items == null) items = freshFence.Items as JArray ?? new JArray();
                                 }
-                                else
+
+                                if (items == null)
                                 {
-                                    items = (freshFence ?? fence).Items as JArray ?? new JArray();
+                                    items = targetFenceObj.Items as JArray;
+                                    if (items == null)
+                                    {
+                                        items = new JArray();
+                                        if (targetFenceObj is JObject jf) jf["Items"] = items;
+                                        else targetFenceObj.Items = items;
+                                    }
                                 }
 
                                 int nextDisplayOrder = items.Count;
@@ -6772,8 +6476,7 @@ namespace Desktop_Fences
                     try
                     {
                         // Find the TextBox that was created in InitContent()
-                        var border = win.Content as Border;
-                        var dockPanel = border?.Child as DockPanel;
+                        var dockPanel = Utility.FindFenceDockPanel(win);
                         var noteTextBox = dockPanel?.Children.OfType<TextBox>().FirstOrDefault();
                         if (noteTextBox != null)
                         {
@@ -6993,7 +6696,7 @@ namespace Desktop_Fences
                         if (!string.IsNullOrEmpty(shortcut.IconLocation) && shortcut.IconLocation != ",0")
                         {
                             string[] iconParts = shortcut.IconLocation.Split(',');
-                            string iconPath = iconParts[0];
+                            string iconPath = ResolveCustomIconFilePath(iconParts[0]);
                             int iconIndex = 0;
                             if (iconParts.Length == 2 && int.TryParse(iconParts[1], out int parsedIndex))
                                 iconIndex = parsedIndex;
@@ -7165,10 +6868,10 @@ namespace Desktop_Fences
 
 
 
-            // Apply Grayscale
+            // Apply Grayscale preserving alpha channel
             if (grayscale && shortcutIcon is BitmapSource bmp)
             {
-                ico.Source = new FormatConvertedBitmap(bmp, PixelFormats.Gray8, BitmapPalettes.Gray256, 0);
+                ico.Source = Utility.ConvertToGrayscalePreservingAlpha(bmp);
             }
             else if (grayscale)
             {
@@ -7359,7 +7062,7 @@ namespace Desktop_Fences
                 }
             FenceDataManager.FenceData.Add(newFence);
             FenceDataManager.SaveFenceData();
-            CreateFence(newFence, new TargetChecker(1000));
+            CreateFence(newFence, CurrentTargetChecker);
         }
 
 
@@ -7488,7 +7191,7 @@ namespace Desktop_Fences
 
             {
                 // Update lock icon
-                lockIcon.Text = isLocked ? "🔒" : "🔓";
+                lockIcon.Text = Utility.GetLockSymbol(isLocked);
                 lockIcon.Foreground = isLocked ? System.Windows.Media.Brushes.DeepPink : System.Windows.Media.Brushes.White;
                 lockIcon.ToolTip = isLocked ? "Fence is locked (click to unlock)" : "Fence is unlocked (click to lock)";
 
@@ -7569,13 +7272,7 @@ namespace Desktop_Fences
                 // UI Refresh Logic
                 if (win == null) return;
 
-                WrapPanel wpcont = null;
-                var border = win.Content as Border;
-                var dockPanel = border?.Child as DockPanel;
-                var scrollViewer = dockPanel?.Children.OfType<ScrollViewer>().FirstOrDefault();
-                if (scrollViewer != null) wpcont = scrollViewer.Content as WrapPanel;
-
-                if (wpcont == null) wpcont = FenceUtilities.FindWrapPanel(win);
+                WrapPanel wpcont = FenceUtilities.FindWrapPanel(win);
 
                 if (wpcont != null)
                 {
@@ -7919,8 +7616,7 @@ namespace Desktop_Fences
         {
             try
             {
-                var border = win.Content as Border;
-                var dockPanel = border?.Child as DockPanel;
+                var dockPanel = Utility.FindFenceDockPanel(win);
                 var scrollViewer = dockPanel?.Children.OfType<ScrollViewer>().FirstOrDefault();
                 return scrollViewer?.Content as WrapPanel;
             }
@@ -8007,7 +7703,7 @@ namespace Desktop_Fences
                     catch { }
                 }
 
-                System.Windows.Controls.Image ico = sp.Children.OfType<System.Windows.Controls.Image>().FirstOrDefault();
+                System.Windows.Controls.Image ico = Utility.FindIconImage(sp);
                 if (ico == null) return;
 
                 // 3. MAIN ICON LOGIC
@@ -8079,7 +7775,7 @@ namespace Desktop_Fences
                             if (!string.IsNullOrEmpty(shortcut.IconLocation) && shortcut.IconLocation != ",0")
                             {
                                 string[] iconParts = shortcut.IconLocation.Split(',');
-                                string iconPath = iconParts[0];
+                                string iconPath = ResolveCustomIconFilePath(iconParts[0]);
                                 int iconIndex = 0;
                                 if (iconParts.Length == 2 && int.TryParse(iconParts[1], out int parsedIndex))
                                     iconIndex = parsedIndex;
@@ -8121,7 +7817,7 @@ namespace Desktop_Fences
                         if (!string.IsNullOrEmpty(shortcut.IconLocation) && shortcut.IconLocation != ",0")
                         {
                             string[] iconParts = shortcut.IconLocation.Split(',');
-                            string iconPath = iconParts[0];
+                            string iconPath = ResolveCustomIconFilePath(iconParts[0]);
                             int iconIndex = 0;
                             if (iconParts.Length == 2 && int.TryParse(iconParts[1], out int parsedIndex)) iconIndex = parsedIndex;
 
@@ -8141,16 +7837,18 @@ namespace Desktop_Fences
                     }
                 }
                 // CASE E: STANDARD FILES
-                //else
-                //{
-                //    try { newIcon = System.Drawing.Icon.ExtractAssociatedIcon(filePath).ToImageSource(); }
-                //    catch { newIcon = new BitmapImage(new Uri("pack://application:,,,/Resources/file-WhiteX.png")); }
-                //}
-                // CASE E: STANDARD FILES
                 else
                 {
-                    try { newIcon = System.Drawing.Icon.ExtractAssociatedIcon(filePath).ToImageSource(); }
-                    catch
+                    try
+                    {
+                        using (var extracted = System.Drawing.Icon.ExtractAssociatedIcon(filePath))
+                        {
+                            newIcon = extracted?.ToImageSource();
+                        }
+                    }
+                    catch { }
+
+                    if (newIcon == null)
                     {
                         // FIX: Office/AppX Icon Crash (.pptx, etc.). Fallback to Shell API.
                         newIcon = Utility.GetShellIcon(filePath, false);
@@ -8162,10 +7860,27 @@ namespace Desktop_Fences
                 }
 
 
-                // Apply
-                if (ico.Source != newIcon && newIcon != null)
+                // Apply (preserving Grayscale setting if enabled on the parent fence)
+                if (newIcon != null)
                 {
-                    ico.Source = newIcon;
+                    bool isGrayscale = false;
+                    try
+                    {
+                        var pWin = FindVisualParent<NonActivatingWindow>(sp);
+                        string pId = pWin?.Tag?.ToString();
+                        var pFence = !string.IsNullOrEmpty(pId) ? FenceDataManager.FenceData.FirstOrDefault(f => f.Id?.ToString() == pId) : null;
+                        isGrayscale = pFence?.GrayscaleIcons?.ToString().ToLower() == "true";
+                    }
+                    catch { }
+
+                    ImageSource displayIcon = (isGrayscale && newIcon is BitmapSource bmpNew)
+                        ? (ImageSource)Utility.ConvertToGrayscalePreservingAlpha(bmpNew)
+                        : newIcon;
+
+                    if (ico.Source != displayIcon)
+                    {
+                        ico.Source = displayIcon;
+                    }
                     if (IconManager.IconCache.ContainsKey(filePath))
                     {
                         IconManager.IconCache[filePath] = newIcon;
@@ -8222,24 +7937,34 @@ namespace Desktop_Fences
                 int updatedItems = 0;
                 foreach (var win in System.Windows.Application.Current.Windows.OfType<NonActivatingWindow>())
                 {
-                    var wpcont = ((win.Content as Border)?.Child as DockPanel)?.Children
+                    var wpcont = Utility.FindFenceDockPanel(win)?.Children
                         .OfType<ScrollViewer>().FirstOrDefault()?.Content as WrapPanel;
                     if (wpcont != null)
                     {
                         foreach (var sp in wpcont.Children.OfType<StackPanel>())
                         {
-                            string path = sp.Tag as string;
+                            string path = sp.Tag as string ?? sp.Tag?.GetType().GetProperty("FilePath")?.GetValue(sp.Tag)?.ToString();
                             if (!string.IsNullOrEmpty(path))
                             {
-                                bool isFolder = Directory.Exists(path) ||
-                                    (System.IO.Path.GetExtension(path).ToLower() == ".lnk" &&
-                                     Directory.Exists(Utility.GetShortcutTarget(path)));
-                                string arguments = null;
-                                if (System.IO.Path.GetExtension(path).ToLower() == ".lnk")
+                                bool existingIsFolder = sp.Tag?.GetType().GetProperty("IsFolder")?.GetValue(sp.Tag) is bool bf && bf;
+                                string checkPath = (System.IO.File.Exists(path) || Directory.Exists(path))
+                                    ? path
+                                    : ProfileManager.GetProfileFilePath(path);
+
+                                bool isFolder = existingIsFolder || Directory.Exists(checkPath) ||
+                                    (System.IO.Path.GetExtension(checkPath).Equals(".lnk", StringComparison.OrdinalIgnoreCase) &&
+                                     Directory.Exists(Utility.GetShortcutTarget(checkPath)));
+                                string arguments = sp.Tag?.GetType().GetProperty("Arguments")?.GetValue(sp.Tag)?.ToString();
+                                if (System.IO.Path.GetExtension(checkPath).Equals(".lnk", StringComparison.OrdinalIgnoreCase) &&
+                                    System.IO.File.Exists(checkPath))
                                 {
-                                    WshShell shell = new WshShell();
-                                    IWshShortcut shortcut = (IWshShortcut)shell.CreateShortcut(path);
-                                    arguments = shortcut.Arguments;
+                                    try
+                                    {
+                                        WshShell shell = new WshShell();
+                                        IWshShortcut shortcut = (IWshShortcut)shell.CreateShortcut(checkPath);
+                                        arguments = shortcut.Arguments;
+                                    }
+                                    catch { }
                                 }
                                 ClickEventAdder(sp, path, isFolder, arguments);
                                 updatedItems++;
@@ -8425,179 +8150,30 @@ namespace Desktop_Fences
                 }
             }
 
-            // --- SAFELY REMOVE PREVIOUS HANDLERS (WPF APPROACH) ---
-            sp.RemoveHandler(UIElement.MouseLeftButtonDownEvent, new MouseButtonEventHandler(MouseDownHandler));
-            sp.RemoveHandler(UIElement.MouseMoveEvent, new MouseEventHandler(MouseMoveHandler));
-            sp.RemoveHandler(UIElement.MouseLeftButtonUpEvent, new MouseButtonEventHandler(MouseUpHandler));
-            sp.RemoveHandler(UIElement.KeyUpEvent, new KeyEventHandler(KeyUpHandler));
+            // --- SAFELY REMOVE PREVIOUS HANDLERS ---
+            if (_attachedClickHandlers.TryGetValue(sp, out var prevHandlers))
+            {
+                sp.MouseLeftButtonDown -= prevHandlers.MouseDown;
+                sp.MouseMove -= prevHandlers.MouseMove;
+                sp.MouseLeftButtonUp -= prevHandlers.MouseUp;
+                sp.KeyUp -= prevHandlers.KeyUp;
+                _attachedClickHandlers.Remove(sp);
+            }
+
+            var newHandlers = new AttachedClickHandlers
+            {
+                MouseDown = MouseDownHandler,
+                MouseMove = MouseMoveHandler,
+                MouseUp = MouseUpHandler,
+                KeyUp = KeyUpHandler
+            };
+            _attachedClickHandlers.Add(sp, newHandlers);
 
             // --- ATTACH FRESH HANDLERS ---
             sp.MouseLeftButtonDown += MouseDownHandler;
             sp.MouseMove += MouseMoveHandler;
             sp.MouseLeftButtonUp += MouseUpHandler;
             sp.KeyUp += KeyUpHandler;
-        }
-
-
-
-        private static void Icon_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
-        {
-            if (e.ChangedButton != MouseButton.Left) return;
-            var sp = sender as StackPanel;
-            if (sp == null || sp.Tag == null) return;
-
-            // 1. Extract Data safely using dynamic
-            dynamic data = sp.Tag;
-            string path = data.FilePath;
-            bool isFolder = data.IsFolder;
-            string arguments = data.Arguments;
-
-            // 2. Extension Mismatch Fix (Legacy Logic)
-            if (!System.IO.File.Exists(path) && !System.IO.Directory.Exists(path))
-            {
-                if (path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
-                {
-                    string urlPath = System.IO.Path.ChangeExtension(path, ".url");
-                    if (System.IO.File.Exists(urlPath))
-                    {
-                        path = urlPath;
-                        // Update Tag for consistency
-                        sp.Tag = new { FilePath = path, IsFolder = isFolder, Arguments = arguments };
-                    }
-                }
-            }
-
-
-            // replaced on 2.5. 4.185
-            //// 3. Ctrl + Click (Drag Start)
-            //if (Keyboard.IsKeyDown(Key.LeftCtrl) || Keyboard.IsKeyDown(Key.RightCtrl))
-            //{
-            //    IconDragDropManager.StartIconDrag(sp, e.GetPosition(sp));
-            //    e.Handled = true;
-            //    return;
-            //}
-
-
-            // 3. Ctrl + Click Logic (Navigation vs Drag)
-            if (Keyboard.IsKeyDown(Key.LeftCtrl) || Keyboard.IsKeyDown(Key.RightCtrl))
-            {
-                // Detect Fence Context
-                NonActivatingWindow win = FindVisualParent<NonActivatingWindow>(sp);
-                string fenceId = win?.Tag?.ToString();
-                dynamic fence = null;
-                if (!string.IsNullOrEmpty(fenceId))
-                    fence = FenceDataManager.FenceData.FirstOrDefault(f => f.Id?.ToString() == fenceId);
-
-                // --- NEW: PORTAL NAVIGATION LOGIC ---
-                if (fence != null && fence.ItemsType?.ToString() == "Portal")
-                {
-                    // Only navigate if it is a Folder
-                    if (isFolder)
-                    {
-                        LogManager.Log(LogManager.LogLevel.Info, LogManager.LogCategory.UI, $"Portal Navigation triggered for: {path}");
-                        NavigatePortalFence(fence, path);
-                        e.Handled = true;
-                        return;
-                    }
-                    else
-                    {
-                        // It's a file in a Portal Fence. 
-                        // Do NOT drag (unsupported). Do NOT navigate.
-                        // Future: Open With...
-                        LogManager.Log(LogManager.LogLevel.Debug, LogManager.LogCategory.UI, "Ctrl+Click on Portal File ignored (No Drag support)");
-                        e.Handled = true;
-                        return;
-                    }
-                }
-                // ------------------------------------
-
-                // DEFAULT: Data Fence Drag
-                IconDragDropManager.StartIconDrag(sp, e.GetPosition(sp));
-                e.Handled = true;
-                return;
-            }
-
-
-
-
-
-
-
-            // 4. LAUNCH LOGIC (Reads LIVE Settings directly)
-            bool singleClick = SettingsManager.SingleClickToLaunch;
-
-            // Target Validation Logic
-            bool isShortcut = System.IO.Path.GetExtension(path).ToLower() == ".lnk";
-            bool targetExists = false;
-
-            if (isShortcut)
-            {
-                string resolved = FilePathUtilities.GetShortcutTargetUnicodeSafe(path);
-                if (string.IsNullOrEmpty(resolved)) resolved = GetScrapedNetworkPath(path);
-
-                if (!string.IsNullOrEmpty(resolved))
-                {
-                    targetExists = isFolder ? System.IO.Directory.Exists(resolved) : System.IO.File.Exists(resolved);
-                    // Correction: If we thought it was a file but it's a folder, update state
-                    if (!isFolder && System.IO.Directory.Exists(resolved)) { isFolder = true; targetExists = true; }
-                }
-            }
-            else
-            {
-                targetExists = isFolder ? System.IO.Directory.Exists(path) : System.IO.File.Exists(path);
-            }
-
-            // Check Special Cases
-            bool isStoreApp = isShortcut && Utility.IsStoreAppShortcut(path);
-            bool isScraped = !targetExists && isShortcut && !string.IsNullOrEmpty(GetScrapedNetworkPath(path));
-
-            if (targetExists || isStoreApp || isScraped)
-            {
-                if (singleClick && e.ClickCount == 1)
-                {
-                    LaunchItem(sp, path, isFolder, arguments);
-                    e.Handled = true;
-                }
-                else if (!singleClick && e.ClickCount == 2)
-                {
-                    LaunchItem(sp, path, isFolder, arguments);
-                    e.Handled = true;
-                }
-            }
-        }
-
-        private static void Icon_MouseMove(object sender, MouseEventArgs e)
-        {
-            if (IconDragDropManager.IsDragging && sender is StackPanel sp)
-            {
-                try { IconDragDropManager.HandleDragMove(sp.PointToScreen(e.GetPosition(sp))); } catch { }
-            }
-        }
-
-        private static void Icon_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
-        {
-            if (IconDragDropManager.IsDragging && sender is StackPanel sp)
-            {
-                try
-                {
-                    var wrapPanel = FindVisualParent<WrapPanel>(sp);
-                    if (wrapPanel != null) IconDragDropManager.CompleteDrag(e.GetPosition(wrapPanel));
-                    else IconDragDropManager.CancelDrag();
-                    e.Handled = true;
-                }
-                catch { IconDragDropManager.CancelDrag(); }
-            }
-        }
-
-        private static void Icon_KeyUp(object sender, KeyEventArgs e)
-        {
-            if (IconDragDropManager.IsDragging &&
-               (e.Key == Key.LeftCtrl || e.Key == Key.RightCtrl) &&
-               !Keyboard.IsKeyDown(Key.LeftCtrl) && !Keyboard.IsKeyDown(Key.RightCtrl))
-            {
-                IconDragDropManager.CancelDrag();
-                e.Handled = true;
-            }
         }
 
 
@@ -8779,9 +8355,7 @@ namespace Desktop_Fences
                             }
                         }
 
-                        var matchingItem = items.FirstOrDefault(i => string.Equals(
-                            System.IO.Path.GetFullPath(i["Filename"]?.ToString() ?? ""),
-                            fullPath, StringComparison.OrdinalIgnoreCase));
+                        var matchingItem = items.FirstOrDefault(i => PathsMatch(i["Filename"]?.ToString(), fullPath));
 
                         if (matchingItem != null)
                         {
@@ -8839,7 +8413,7 @@ namespace Desktop_Fences
             }
             catch (Exception ex)
             {
-                if (!ex.Message.Contains("canceled"))
+                if (!IsOperationCanceledException(ex))
                 {
                     LogManager.Log(LogManager.LogLevel.Error, LogManager.LogCategory.General, $"Launch Error: {ex.Message}");
                     if (!SettingsManager.SuppressLaunchWarnings)
@@ -9015,8 +8589,7 @@ namespace Desktop_Fences
                         if (tagData != null)
                         {
                             string filePath = tagData.GetType().GetProperty("FilePath")?.GetValue(tagData)?.ToString();
-                            if (!string.IsNullOrEmpty(filePath) &&
-                                string.Equals(System.IO.Path.GetFullPath(filePath), System.IO.Path.GetFullPath(shortcutPath), StringComparison.OrdinalIgnoreCase))
+                            if (PathsMatch(filePath, shortcutPath))
                             {
                                 // Found it! Refresh this icon completely
                                 RefreshSingleIconComplete(iconPanel, shortcutPath, newDisplayName, window);
@@ -9116,7 +8689,7 @@ namespace Desktop_Fences
                 iconPanel.ToolTip = new ToolTip { Content = toolTipText };
 
                 // 5. UPDATE ICON IMAGE (The Critical Fix)
-                var ico = iconPanel.Children.OfType<System.Windows.Controls.Image>().FirstOrDefault();
+                var ico = Utility.FindIconImage(iconPanel);
                 if (ico != null)
                 {
                     ImageSource newIcon = null;
@@ -9140,11 +8713,12 @@ namespace Desktop_Fences
                             if (!string.IsNullOrEmpty(shortcut.IconLocation) && shortcut.IconLocation != ",0")
                             {
                                 string[] parts = shortcut.IconLocation.Split(',');
-                                if (System.IO.File.Exists(parts[0]))
+                                string iconPath = ResolveCustomIconFilePath(parts[0]);
+                                if (System.IO.File.Exists(iconPath))
                                 {
                                     int idx = 0;
                                     if (parts.Length > 1) int.TryParse(parts[1], out idx);
-                                    newIcon = IconManager.ExtractIconFromFile(parts[0], idx);
+                                    newIcon = IconManager.ExtractIconFromFile(iconPath, idx);
                                 }
                             }
                         }
@@ -9174,10 +8748,21 @@ namespace Desktop_Fences
                         }
                     }
 
-                    // Apply and Update Cache
+                    // Apply (preserving Grayscale setting) and Update Cache
                     if (newIcon != null)
                     {
-                        ico.Source = newIcon;
+                        bool isGrayscale = false;
+                        try
+                        {
+                            string fenceId = parentWindow?.Tag?.ToString();
+                            var pFence = !string.IsNullOrEmpty(fenceId) ? FenceDataManager.FenceData.FirstOrDefault(f => f.Id?.ToString() == fenceId) : null;
+                            isGrayscale = pFence?.GrayscaleIcons?.ToString().ToLower() == "true";
+                        }
+                        catch { }
+
+                        ico.Source = (isGrayscale && newIcon is BitmapSource bmpNew)
+                            ? (ImageSource)Utility.ConvertToGrayscalePreservingAlpha(bmpNew)
+                            : newIcon;
                         IconManager.IconCache[shortcutPath] = newIcon; // Force update cache
                     }
                 }
@@ -9219,8 +8804,7 @@ namespace Desktop_Fences
                     foreach (var item in list)
                     {
                         string itemFilename = item["Filename"]?.ToString();
-                        if (!string.IsNullOrEmpty(itemFilename) &&
-                            string.Equals(System.IO.Path.GetFullPath(itemFilename), System.IO.Path.GetFullPath(shortcutPath), StringComparison.OrdinalIgnoreCase))
+                        if (PathsMatch(itemFilename, shortcutPath))
                         {
                             item["DisplayName"] = newDisplayName;
                             return true; // Found and updated
@@ -9299,8 +8883,9 @@ namespace Desktop_Fences
             labelContent.Content = $"{Math.Round(width)} x {Math.Round(height)}";
 
             var mousePos = System.Windows.Forms.Cursor.Position;
-            _sizeFeedbackWindow.Left = mousePos.X + 10;
-            _sizeFeedbackWindow.Top = mousePos.Y + 10;
+            var dipPos = Utility.PhysicalToDip(mousePos);
+            _sizeFeedbackWindow.Left = dipPos.X + 10;
+            _sizeFeedbackWindow.Top = dipPos.Y + 10;
 
             _sizeFeedbackWindow.Show();
 

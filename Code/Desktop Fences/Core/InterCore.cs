@@ -20,11 +20,6 @@ namespace Desktop_Fences
     {
         #region Private Fields
 
-        private static bool _isDanceActive = false;
-        private static bool _isGravityActive = false;
-        private static readonly Dictionary<StackPanel, Point> _originalIconPositions = new Dictionary<StackPanel, Point>();
-        private static Window _sparkleOverlay;
-
         // Legendary Mode Fields
         private static readonly Dictionary<string, Storyboard> _legendaryEffects = new Dictionary<string, Storyboard>();
         private static readonly Dictionary<string, Brush> _originalBorders = new Dictionary<string, Brush>();
@@ -65,7 +60,6 @@ namespace Desktop_Fences
             try
             {
                 _registryMonitor?.Stop(); // Stop listener
-                _originalIconPositions.Clear();
 
                 LogManager.Log(LogManager.LogLevel.Info, LogManager.LogCategory.UI, "InterCore system cleaned up");
             }
@@ -290,20 +284,23 @@ namespace Desktop_Fences
         private static void PlaySweepSound()
         {
             if (SettingsManager.EnableSounds == false) return;
-            try
+            System.Threading.Tasks.Task.Run(() =>
             {
-                using (Stream soundStream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Desktop_Fences.Resources.sweep-sound-effect-240243.wav"))
+                try
                 {
-                    if (soundStream != null)
+                    using (Stream soundStream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Desktop_Fences.Resources.sweep-sound-effect-240243.wav"))
                     {
-                        using (SoundPlayer player = new SoundPlayer(soundStream)) { player.Play(); }
+                        if (soundStream != null)
+                        {
+                            using (SoundPlayer player = new SoundPlayer(soundStream)) { player.PlaySync(); }
+                        }
                     }
                 }
-            }
-            catch (Exception ex)
-            {
-                LogManager.Log(LogManager.LogLevel.Error, LogManager.LogCategory.UI, $"Error playing sound: {ex.Message}");
-            }
+                catch (Exception ex)
+                {
+                    LogManager.Log(LogManager.LogLevel.Error, LogManager.LogCategory.UI, $"Error playing sound: {ex.Message}");
+                }
+            });
         }
         #endregion
         #endregion

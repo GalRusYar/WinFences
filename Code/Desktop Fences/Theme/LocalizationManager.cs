@@ -33,6 +33,9 @@ namespace Desktop_Fences
             // App & Common Buttons
             ["Desktop Fences +"] = "WinFences",
             ["Desktop Fences + Options"] = "WinFences — Настройки",
+            ["WinFences Options"] = "WinFences — Настройки",
+            ["About WinFences"] = "О программе WinFences",
+            ["Create New Fence"] = "Создать контейнер",
             ["Options"] = "Настройки",
             ["Options..."] = "Настройки...",
             ["About..."] = "О программе...",
@@ -169,7 +172,7 @@ namespace Desktop_Fences
             ["Move Left"] = "Сдвинуть влево",
             ["Move Right"] = "Сдвинуть вправо",
 
-            // Other Dialogs
+            // Other Dialogs, Shortcut Settings, Note & Portal Menus
             ["Manage Profiles"] = "Управление профилями",
             ["Auto-Organize"] = "Автосортировка",
             ["Automation Rules"] = "Правила автоматизации",
@@ -179,7 +182,28 @@ namespace Desktop_Fences
             ["Save Rules"] = "Сохранить правила",
             ["+ Add Rule"] = "+ Добавить правило",
             ["− Remove"] = "− Удалить",
-            ["Enable this rule"] = "Включить это правило"
+            ["Enable this rule"] = "Включить это правило",
+            ["Icon Size"] = "Размер значков",
+            ["Icon Spacing"] = "Отступ значков",
+            ["Text Color"] = "Цвет текста",
+            ["Disable Text Shadow"] = "Отключить тень текста",
+            ["Grayscale Icons"] = "Чёрно-белые значки",
+            ["Title"] = "Заголовок",
+            ["Title Size"] = "Размер заголовка",
+            ["Title Color"] = "Цвет заголовка",
+            ["Bold Title Text"] = "Жирный шрифт заголовка",
+            ["Fence Border"] = "Рамка контейнера",
+            ["Border Color"] = "Цвет рамки",
+            ["Border Thickness"] = "Толщина рамки",
+            ["Apply to All Fences"] = "Применить ко всем контейнерам",
+            ["Text Format..."] = "Формат текста...",
+            ["Copy All Text"] = "Копировать весь текст",
+            ["Clear All Text"] = "Очистить весь текст",
+            ["Word Wrap"] = "Перенос слов",
+            ["Spell Check"] = "Проверка орфографии",
+            ["Cut Item"] = "Вырезать элемент",
+            ["Rename item"] = "Переименовать",
+            ["Delete item"] = "Удалить элемент"
         };
 
         public static string T(string text)

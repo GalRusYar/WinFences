@@ -42,9 +42,9 @@ public partial class EditShortcutWindow : Window
         Height = 550;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         ResizeMode = ResizeMode.NoResize;
-        Background = new SolidColorBrush(Color.FromRgb(248, 249, 250));
+        Background = Brushes.Transparent;
         WindowStyle = WindowStyle.None;
-        AllowsTransparency = false;
+        AllowsTransparency = true;
 
         //Effect = new DropShadowEffect
         //{
@@ -58,8 +58,8 @@ public partial class EditShortcutWindow : Window
         // Create main container like CustomizeFenceForm
         Grid mainContainer = new Grid
         {
-            Background = new SolidColorBrush(Color.FromRgb(248, 249, 250)),
-            Margin = new Thickness(8)
+            Background = Brushes.Transparent,
+            Margin = new Thickness(0)
         };
 
         // Create main card border (like CustomizeFenceForm mainCard)
@@ -83,7 +83,7 @@ public partial class EditShortcutWindow : Window
         mainBorder.Child = rootGrid;
         mainContainer.Children.Add(mainBorder);
         Content = mainContainer;
-        Win11ThemeManager.ApplyDialogGlass(this);
+        Win11ThemeManager.ApplyDialogGlass(this, mainBorder);
 
         // Initialize with current values
         LoadCurrentValues();
@@ -192,6 +192,11 @@ public partial class EditShortcutWindow : Window
 
         // Arguments Section
         CreateFieldSection(contentPanel, "Arguments:", out argumentsBox, GetCurrentArguments());
+        if (System.IO.Path.GetExtension(shortcutPath).Equals(".url", StringComparison.OrdinalIgnoreCase))
+        {
+            argumentsBox.IsEnabled = false;
+            argumentsBox.Opacity = 0.6;
+        }
 
         // Icon Section with Preview Space
         CreateIconSection(contentPanel);
@@ -524,6 +529,9 @@ public partial class EditShortcutWindow : Window
     {
         try
         {
+            if (System.IO.Path.GetExtension(shortcutPath).Equals(".url", StringComparison.OrdinalIgnoreCase))
+                return "";
+
             WshShell shell = new WshShell();
             IWshShortcut shortcut = (IWshShortcut)shell.CreateShortcut(shortcutPath);
             return shortcut.Arguments ?? "";
@@ -778,8 +786,7 @@ public partial class EditShortcutWindow : Window
                 WshShell shell = new WshShell();
                 IWshShortcut shortcut = (IWshShortcut)shell.CreateShortcut(shortcutPath);
                 shortcut.TargetPath = newTargetPath;
-                string newArguments = argumentsBox?.Text?.Trim() ?? "";
-                if (!string.IsNullOrEmpty(newArguments)) shortcut.Arguments = newArguments;
+                shortcut.Arguments = argumentsBox?.Text?.Trim() ?? "";
 
                 // Handle Working Directory
                 try
@@ -802,6 +809,9 @@ public partial class EditShortcutWindow : Window
                 }
                 shortcut.Save();
             }
+
+            IconManager.IconCache.Remove(shortcutPath);
+            try { IconManager.IconCache.Remove(ProfileManager.GetProfileFilePath(shortcutPath)); } catch { }
 
             NewDisplayName = newDisplayName;
             System.Windows.Application.Current.Dispatcher.Invoke(() => {

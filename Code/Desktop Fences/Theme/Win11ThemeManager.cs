@@ -393,7 +393,7 @@ namespace Desktop_Fences
             int heightPx = (int)Math.Ceiling(win.ActualHeight * dpi.DpiScaleY);
             int radiusPx = (int)Math.Round(cornerRadius * 2 * dpi.DpiScaleX);
 
-            IntPtr rgn = CreateRoundRectRgn(1, 1, widthPx, heightPx, radiusPx, radiusPx);
+            var rgn = CreateRoundRectRgn(0, 0, widthPx + 1, heightPx + 1, radiusPx, radiusPx);
             if (rgn != IntPtr.Zero)
             {
                 if (SetWindowRgn(hwnd, rgn, true) == 0)
@@ -633,12 +633,26 @@ namespace Desktop_Fences
             toggleBtn.SetValue(Control.TemplateProperty, toggleTemplate);
 
             var contentSite = new FrameworkElementFactory(typeof(ContentPresenter));
+            contentSite.Name = "ContentSite";
             contentSite.SetValue(ContentPresenter.IsHitTestVisibleProperty, false);
             contentSite.SetBinding(ContentPresenter.ContentProperty, new System.Windows.Data.Binding("SelectionBoxItem") { RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
             contentSite.SetBinding(ContentPresenter.ContentTemplateProperty, new System.Windows.Data.Binding("SelectionBoxItemTemplate") { RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
             contentSite.SetValue(FrameworkElement.MarginProperty, new Thickness(10, 0, 26, 0));
             contentSite.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
             contentSite.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Left);
+
+            var editableBox = new FrameworkElementFactory(typeof(TextBox));
+            editableBox.Name = "PART_EditableTextBox";
+            editableBox.SetValue(FrameworkElement.MarginProperty, new Thickness(8, 2, 26, 2));
+            editableBox.SetValue(Control.BackgroundProperty, Brushes.Transparent);
+            editableBox.SetValue(Control.BorderThicknessProperty, new Thickness(0));
+            editableBox.SetValue(Control.PaddingProperty, new Thickness(2, 0, 2, 0));
+            editableBox.SetValue(Control.ForegroundProperty, p.TextPrimaryBrush);
+            editableBox.SetValue(System.Windows.Controls.Primitives.TextBoxBase.CaretBrushProperty, p.TextPrimaryBrush);
+            editableBox.SetValue(Control.VerticalContentAlignmentProperty, VerticalAlignment.Center);
+            editableBox.SetValue(UIElement.VisibilityProperty, Visibility.Collapsed);
+            editableBox.SetBinding(TextBox.TextProperty, new System.Windows.Data.Binding("Text") { Mode = System.Windows.Data.BindingMode.TwoWay, RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
+            editableBox.SetBinding(System.Windows.Controls.Primitives.TextBoxBase.IsReadOnlyProperty, new System.Windows.Data.Binding("IsReadOnly") { RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
 
             var popup = new FrameworkElementFactory(typeof(System.Windows.Controls.Primitives.Popup));
             popup.SetValue(System.Windows.Controls.Primitives.Popup.PlacementProperty, System.Windows.Controls.Primitives.PlacementMode.Bottom);
@@ -663,8 +677,15 @@ namespace Desktop_Fences
 
             cbRoot.AppendChild(toggleBtn);
             cbRoot.AppendChild(contentSite);
+            cbRoot.AppendChild(editableBox);
             cbRoot.AppendChild(popup);
             cbTemplate.VisualTree = cbRoot;
+
+            var editableTrigger = new Trigger { Property = ComboBox.IsEditableProperty, Value = true };
+            editableTrigger.Setters.Add(new Setter(UIElement.VisibilityProperty, Visibility.Collapsed, "ContentSite"));
+            editableTrigger.Setters.Add(new Setter(UIElement.VisibilityProperty, Visibility.Visible, "PART_EditableTextBox"));
+            cbTemplate.Triggers.Add(editableTrigger);
+
             cbStyle.Setters.Add(new Setter(Control.TemplateProperty, cbTemplate));
 
             var cbItemStyle = new Style(typeof(ComboBoxItem));
@@ -790,6 +811,27 @@ namespace Desktop_Fences
                 lb.Foreground = primaryFg;
                 lb.BorderBrush = borderBrush;
             }
+            else if (node is ScrollViewer sv)
+            {
+                if (sv.Background is SolidColorBrush svBg && IsLightNeutralSurface(svBg.Color))
+                    sv.Background = Brushes.Transparent;
+            }
+            else if (node is GroupBox gb)
+            {
+                gb.FontFamily = FluentFont;
+                if (IsLightOrDarkNeutralBrush(gb.Foreground)) gb.Foreground = primaryFg;
+                if (gb.BorderBrush is SolidColorBrush gbBorder && IsLightNeutralSurface(gbBorder.Color))
+                    gb.BorderBrush = borderBrush;
+            }
+            else if (node is Button btn)
+            {
+                if (btn.Background is SolidColorBrush btnBg && IsLightNeutralSurface(btnBg.Color))
+                    btn.Background = p.ControlBgBrush;
+                if (IsLightOrDarkNeutralBrush(btn.Foreground))
+                    btn.Foreground = primaryFg;
+                if (btn.BorderBrush is SolidColorBrush btnBorder && IsLightNeutralSurface(btnBorder.Color))
+                    btn.BorderBrush = borderBrush;
+            }
             else if (node is Border b && b != (b.Parent as Window)?.Content)
             {
                 b.Effect = null; // Remove heavy shadows
@@ -883,18 +925,88 @@ namespace Desktop_Fences
             miBorder.Name = "ItemBorder";
             miBorder.SetValue(Border.CornerRadiusProperty, new CornerRadius(4));
             miBorder.SetValue(Border.BackgroundProperty, Brushes.Transparent);
-            miBorder.SetValue(Border.PaddingProperty, new Thickness(10, 6, 14, 6));
+            miBorder.SetValue(Border.PaddingProperty, new Thickness(8, 6, 10, 6));
+
+            var miGrid = new FrameworkElementFactory(typeof(Grid));
+            var checkCol = new FrameworkElementFactory(typeof(ColumnDefinition));
+            checkCol.SetValue(ColumnDefinition.WidthProperty, new GridLength(18));
+            var headerCol = new FrameworkElementFactory(typeof(ColumnDefinition));
+            headerCol.SetValue(ColumnDefinition.WidthProperty, new GridLength(1, GridUnitType.Star));
+            var arrowCol = new FrameworkElementFactory(typeof(ColumnDefinition));
+            arrowCol.SetValue(ColumnDefinition.WidthProperty, new GridLength(16));
+            miGrid.AppendChild(checkCol);
+            miGrid.AppendChild(headerCol);
+            miGrid.AppendChild(arrowCol);
+
+            var checkGlyph = new FrameworkElementFactory(typeof(TextBlock));
+            checkGlyph.Name = "CheckGlyph";
+            checkGlyph.SetValue(TextBlock.TextProperty, "✓");
+            checkGlyph.SetValue(Grid.ColumnProperty, 0);
+            checkGlyph.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+            checkGlyph.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+            checkGlyph.SetValue(TextBlock.ForegroundProperty, p.AccentBrush);
+            checkGlyph.SetValue(UIElement.VisibilityProperty, Visibility.Hidden);
+            miGrid.AppendChild(checkGlyph);
+
             var headerPresenter = new FrameworkElementFactory(typeof(ContentPresenter));
+            headerPresenter.SetValue(Grid.ColumnProperty, 1);
             headerPresenter.SetValue(ContentPresenter.ContentSourceProperty, "Header");
             headerPresenter.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
-            miBorder.AppendChild(headerPresenter);
+            miGrid.AppendChild(headerPresenter);
+
+            var subArrow = new FrameworkElementFactory(typeof(TextBlock));
+            subArrow.Name = "SubmenuArrow";
+            subArrow.SetValue(TextBlock.TextProperty, "▸");
+            subArrow.SetValue(Grid.ColumnProperty, 2);
+            subArrow.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+            subArrow.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Right);
+            subArrow.SetValue(TextBlock.ForegroundProperty, p.TextSecondaryBrush);
+            subArrow.SetValue(UIElement.VisibilityProperty, Visibility.Collapsed);
+            miGrid.AppendChild(subArrow);
+
+            var subPopup = new FrameworkElementFactory(typeof(System.Windows.Controls.Primitives.Popup));
+            subPopup.Name = "PART_Popup";
+            subPopup.SetValue(System.Windows.Controls.Primitives.Popup.PlacementProperty, System.Windows.Controls.Primitives.PlacementMode.Right);
+            subPopup.SetValue(System.Windows.Controls.Primitives.Popup.HorizontalOffsetProperty, -2.0);
+            subPopup.SetValue(System.Windows.Controls.Primitives.Popup.AllowsTransparencyProperty, true);
+            subPopup.SetValue(FrameworkElement.FocusableProperty, false);
+            subPopup.SetBinding(System.Windows.Controls.Primitives.Popup.IsOpenProperty,
+                new System.Windows.Data.Binding("IsSubmenuOpen") { RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
+
+            var subBorder = new FrameworkElementFactory(typeof(Border));
+            subBorder.SetValue(Border.BackgroundProperty, new SolidColorBrush(menuBg));
+            subBorder.SetValue(Border.BorderBrushProperty, new SolidColorBrush(menuBorder));
+            subBorder.SetValue(Border.BorderThicknessProperty, new Thickness(1));
+            subBorder.SetValue(Border.CornerRadiusProperty, new CornerRadius(8));
+            subBorder.SetValue(Border.PaddingProperty, new Thickness(4));
+            var subItemsPresenter = new FrameworkElementFactory(typeof(ItemsPresenter));
+            subBorder.SetValue(System.Windows.Input.KeyboardNavigation.DirectionalNavigationProperty, System.Windows.Input.KeyboardNavigationMode.Cycle);
+            subBorder.AppendChild(subItemsPresenter);
+            subPopup.AppendChild(subBorder);
+            miGrid.AppendChild(subPopup);
+
+            miBorder.AppendChild(miGrid);
             miTemplate.VisualTree = miBorder;
+
+            var checkedTrigger = new Trigger { Property = MenuItem.IsCheckedProperty, Value = true };
+            checkedTrigger.Setters.Add(new Setter(UIElement.VisibilityProperty, Visibility.Visible, "CheckGlyph"));
+            miTemplate.Triggers.Add(checkedTrigger);
+
+            var hasItemsTrigger = new Trigger { Property = MenuItem.HasItemsProperty, Value = true };
+            hasItemsTrigger.Setters.Add(new Setter(UIElement.VisibilityProperty, Visibility.Visible, "SubmenuArrow"));
+            miTemplate.Triggers.Add(hasItemsTrigger);
 
             var hlTrigger = new Trigger { Property = MenuItem.IsHighlightedProperty, Value = true };
             hlTrigger.Setters.Add(new Setter(Border.BackgroundProperty, new SolidColorBrush(hoverBg), "ItemBorder"));
             miTemplate.Triggers.Add(hlTrigger);
 
-            foreach (object item in menu.Items)
+            StyleMenuItemsRecursive(menu.Items, miTemplate, p, menuBorder);
+        }
+
+        private static void StyleMenuItemsRecursive(ItemCollection items, ControlTemplate miTemplate, FluentPalette p, Color menuBorder)
+        {
+            if (items == null) return;
+            foreach (object item in items)
             {
                 if (item is MenuItem mi)
                 {
@@ -902,6 +1014,10 @@ namespace Desktop_Fences
                     mi.Foreground = p.TextPrimaryBrush;
                     mi.FontFamily = FluentFont;
                     mi.FontSize = 13;
+                    if (mi.HasItems)
+                    {
+                        StyleMenuItemsRecursive(mi.Items, miTemplate, p, menuBorder);
+                    }
                 }
                 else if (item is Separator sep)
                 {

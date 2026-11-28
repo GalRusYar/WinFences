@@ -282,9 +282,12 @@ namespace Desktop_Fences
             lock (_pendingEvents)
             {
                 _pendingEvents[e.FullPath] = (e, oldPath);
+            }
+            _dispatcher?.BeginInvoke(new Action(() =>
+            {
                 _debounceTimer.Stop();
                 _debounceTimer.Start();
-            }
+            }));
         }
 
      
@@ -517,6 +520,8 @@ namespace Desktop_Fences
                 copyPathItem.Click += (s, e) => CopyPathOrTarget(path);
                 contextMenu.Items.Add(copyPathItem);
 
+                LocalizationManager.TranslateContextMenu(contextMenu);
+                Win11ThemeManager.ApplyFluentContextMenu(contextMenu);
                 sp.ContextMenu = contextMenu;
 
 
@@ -528,8 +533,9 @@ namespace Desktop_Fences
         {
             try
             {
-                string currentName = Path.GetFileNameWithoutExtension(currentPath);
-                string extension = Path.GetExtension(currentPath);
+                bool isDirectory = Directory.Exists(currentPath);
+                string currentName = isDirectory ? Path.GetFileName(currentPath) : Path.GetFileNameWithoutExtension(currentPath);
+                string extension = isDirectory ? "" : Path.GetExtension(currentPath);
 
                 // Simple input dialog (you can replace with a proper dialog if you have one)
                 string newName = Microsoft.VisualBasic.Interaction.InputBox(
@@ -677,8 +683,7 @@ namespace Desktop_Fences
                 }
                 else
                 {
-                    // Otherwise, copy the folder path (portal fence path)
-                    pathToCopy = Path.GetDirectoryName(path); // Gets the parent directory
+                    pathToCopy = path;
                 }
 
                 // Copy to clipboard

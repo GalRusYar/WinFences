@@ -289,17 +289,20 @@ namespace Desktop_Fences
                     string fenceColor = freshFence.CustomColor?.ToString() ?? SettingsManager.SelectedColor;
                     Color baseColor = Utility.GetColorFromName(fenceColor ?? "Gray");
 
-                    // Apply same blending to ALL fences
+                    // Blend with dark surface in Win11 Dark Mode so focus highlight stays readable
+                    bool useDarkBase = SettingsManager.EnableWin11Glass && Win11ThemeManager.IsDarkTheme;
+                    byte blendTarget = useDarkBase ? (byte)32 : (byte)255;
                     Color highlightedColor = Color.FromRgb(
-                        (byte)(baseColor.R * 0.75 + 255 * 0.25),
-                        (byte)(baseColor.G * 0.75 + 255 * 0.25),
-                        (byte)(baseColor.B * 0.75 + 255 * 0.25));
+                        (byte)(baseColor.R * 0.72 + blendTarget * 0.28),
+                        (byte)(baseColor.G * 0.72 + blendTarget * 0.28),
+                        (byte)(baseColor.B * 0.72 + blendTarget * 0.28));
 
-                    noteTextBox.Background = new SolidColorBrush(highlightedColor) { Opacity = 0.9 };
+                    noteTextBox.Background = new SolidColorBrush(highlightedColor) { Opacity = 0.92 };
 
-                    // During edit mode, stick to a standard high-contrast color (Dark Blue) 
-                    // or calculate a high-contrast color against the highlight
-                    noteTextBox.Foreground = Brushes.DarkBlue;
+                    // Pick readable high-contrast text color against the edit background
+                    double editLum = GetRelativeLuminance(highlightedColor);
+                    noteTextBox.Foreground = editLum > 0.48 ? Brushes.Black : Brushes.White;
+                    noteTextBox.CaretBrush = noteTextBox.Foreground;
 
                     noteTextBox.BorderBrush = new SolidColorBrush(Color.FromRgb(70, 130, 180)); // Steel blue
                     noteTextBox.BorderThickness = new Thickness(1);
@@ -322,7 +325,7 @@ namespace Desktop_Fences
                             FontSize = 14,
                             FontWeight = FontWeights.Bold,
                             Cursor = Cursors.Hand,
-                            ToolTip = "Click to finish editing",
+                            ToolTip = LocalizationManager.T("Click to finish editing"),
                             Visibility = Visibility.Collapsed,
                         };
 
@@ -338,22 +341,25 @@ namespace Desktop_Fences
                             doneButton.Visibility = Visibility.Collapsed;
                         };
 
-                        // Add button logic (same as before)
+                        // Reuse existing overlay Grid if already wrapped, or wrap DockPanel once cleanly
                         var buttonParentWindow = FindParentWindow(noteTextBox);
                         if (buttonParentWindow != null)
                         {
                             var border = buttonParentWindow.Content as Border;
                             if (border != null)
                             {
-                                Grid overlayGrid = new Grid();
-                                var dockPanel = border.Child as DockPanel;
-                                if (dockPanel != null)
+                                Grid overlayGrid = border.Child as Grid;
+                                if (overlayGrid == null && border.Child is DockPanel dockPanel)
                                 {
+                                    overlayGrid = new Grid();
                                     border.Child = overlayGrid;
                                     overlayGrid.Children.Add(dockPanel);
                                 }
-                                overlayGrid.Children.Add(doneButton);
-                                Canvas.SetZIndex(doneButton, 1000);
+                                if (overlayGrid != null)
+                                {
+                                    overlayGrid.Children.Add(doneButton);
+                                    Panel.SetZIndex(doneButton, 1000);
+                                }
                             }
                         }
                     }
@@ -373,22 +379,20 @@ namespace Desktop_Fences
                     LogManager.Log(LogManager.LogLevel.Debug, LogManager.LogCategory.FenceCreation,
                         "TextBox focus lost - restoring background");
 
-                    // --- FIX START: Get Fresh Data ---
                     var freshFence = FenceManager.GetFenceData().FirstOrDefault(f => f.Id?.ToString() == fenceId) ?? fence;
-                    // --- FIX END ---
 
-               
-                    // Use FRESH fence color for the Highlight calculation
                     string fenceColor = freshFence.CustomColor?.ToString() ?? SettingsManager.SelectedColor;
                     Color baseColor = Utility.GetColorFromName(fenceColor ?? "Gray");
+                    bool useDarkBase = SettingsManager.EnableWin11Glass && Win11ThemeManager.IsDarkTheme;
+                    byte blendTarget = useDarkBase ? (byte)32 : (byte)255;
 
-                    // Calculate Highlight based on the NEW color
                     Color highlightedColor = Color.FromRgb(
-                        (byte)(baseColor.R * 0.75 + 255 * 0.25),
-                        (byte)(baseColor.G * 0.75 + 255 * 0.25),
-                        (byte)(baseColor.B * 0.75 + 255 * 0.25));
+                        (byte)(baseColor.R * 0.75 + blendTarget * 0.25),
+                        (byte)(baseColor.G * 0.75 + blendTarget * 0.25),
+                        (byte)(baseColor.B * 0.75 + blendTarget * 0.25));
 
                     noteTextBox.Background = new SolidColorBrush(highlightedColor) { Opacity = 0.9 };
+                    if (doneButton != null) doneButton.Visibility = Visibility.Collapsed;
 
 
                     autoSaveTimer.Stop();
@@ -559,8 +563,7 @@ namespace Desktop_Fences
                 //   MenuItem textOpsMenu = new MenuItem { Header = "Text Operations" };
 
 
-                // Text Format form (new unified approach)
-                MenuItem textFormatFormItem = new MenuItem { Header = "Text Format..." };
+                MenuItem textFormatFormItem = new MenuItem { Header = LocalizationManager.T("Text Format...") };
                 textFormatFormItem.Click += (s, e) =>
                 {
                     try
@@ -578,34 +581,45 @@ namespace Desktop_Fences
                 };
                 menu.Items.Add(textFormatFormItem);
 
-                // A seperator to commnds to note-specific commands
                 menu.Items.Add(new Separator());
 
-                MenuItem copyAllItem = new MenuItem { Header = "Copy All Text" };
+                MenuItem copyAllItem = new MenuItem { Header = LocalizationManager.T("Copy All Text") };
                 copyAllItem.Click += (s, e) => CopyAllNoteText(noteTextBox);
                 menu.Items.Add(copyAllItem);
 
-                MenuItem clearAllItem = new MenuItem { Header = "Clear All Text" };
+                MenuItem clearAllItem = new MenuItem { Header = LocalizationManager.T("Clear All Text") };
                 clearAllItem.Click += (s, e) => ClearAllNoteText(fence, noteTextBox);
                 menu.Items.Add(clearAllItem);
 
-           //     textOpsMenu.Items.Add(new Separator());
+                menu.Items.Add(new Separator());
 
                 MenuItem wordWrapItem = new MenuItem
                 {
-                    Header = GetWordWrapMenuText(fence.WordWrap?.ToString())
+                    Header = LocalizationManager.T("Word Wrap"),
+                    IsCheckable = true,
+                    IsChecked = GetSafeNoteProperty(fence, "WordWrap", "true").ToLower() != "false"
                 };
-                wordWrapItem.Click += (s, e) => ToggleWordWrap(fence, noteTextBox);
-         //       textOpsMenu.Items.Add(wordWrapItem);
+                wordWrapItem.Click += (s, e) =>
+                {
+                    ToggleWordWrap(fence, noteTextBox);
+                    wordWrapItem.IsChecked = noteTextBox.TextWrapping == TextWrapping.Wrap;
+                };
+                menu.Items.Add(wordWrapItem);
 
                 MenuItem spellCheckItem = new MenuItem
                 {
-                    Header = GetSpellCheckMenuText(fence.SpellCheck?.ToString())
+                    Header = LocalizationManager.T("Spell Check"),
+                    IsCheckable = true,
+                    IsChecked = GetSafeNoteProperty(fence, "SpellCheck", "true").ToLower() != "false"
                 };
-                spellCheckItem.Click += (s, e) => ToggleSpellCheck(fence, noteTextBox);
-             //   textOpsMenu.Items.Add(spellCheckItem);
+                spellCheckItem.Click += (s, e) =>
+                {
+                    ToggleSpellCheck(fence, noteTextBox);
+                    spellCheckItem.IsChecked = noteTextBox.SpellCheck.IsEnabled;
+                };
+                menu.Items.Add(spellCheckItem);
 
-             //   menu.Items.Add(textOpsMenu);
+                Win11ThemeManager.ApplyFluentContextMenu(menu);
 
                 LogManager.Log(LogManager.LogLevel.Debug, LogManager.LogCategory.UI,
                     "Added Note fence context menu items");
@@ -787,8 +801,9 @@ namespace Desktop_Fences
         {
             try
             {
-                if (MessageBox.Show("Are you sure you want to clear all text from this note?",
-                    "Clear Note", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
+                if (MessageBoxesManager.ShowCustomYesNoMessageBox(
+                    LocalizationManager.T("Are you sure you want to clear all text from this note?"),
+                    LocalizationManager.T("Clear Note")))
                 {
                     noteTextBox.Text = "";
                     SaveNoteContent(fence, "");
@@ -1020,26 +1035,26 @@ namespace Desktop_Fences
         /// </summary>
         private static Color GetActualFenceBackgroundColor(string fenceColorName)
         {
-            if (string.IsNullOrEmpty(fenceColorName))
-                return Colors.Transparent;
+            bool useDarkBase = SettingsManager.EnableWin11Glass && Win11ThemeManager.IsDarkTheme;
+            Color backdrop = useDarkBase ? Color.FromRgb(0x20, 0x20, 0x20) : Colors.White;
+
+            if (string.IsNullOrEmpty(fenceColorName) || fenceColorName == "Default")
+                return backdrop;
 
             Color baseColor = Utility.GetColorFromName(fenceColorName);
+            if (baseColor.A == 0) return backdrop;
 
-            // Apply the same tint logic as the fence uses
             if (SettingsManager.TintValue > 0)
             {
-                // Simulate the visual effect of tinted color over transparent background
                 double opacity = SettingsManager.TintValue / 100.0;
-                // Blend with white background (common desktop color)
                 return Color.FromRgb(
-                    (byte)(baseColor.R * opacity + 255 * (1 - opacity)),
-                    (byte)(baseColor.G * opacity + 255 * (1 - opacity)),
-                    (byte)(baseColor.B * opacity + 255 * (1 - opacity))
+                    (byte)(baseColor.R * opacity + backdrop.R * (1 - opacity)),
+                    (byte)(baseColor.G * opacity + backdrop.G * (1 - opacity)),
+                    (byte)(baseColor.B * opacity + backdrop.B * (1 - opacity))
                 );
             }
 
-            // No tint - assume white/transparent background
-            return Colors.White;
+            return backdrop;
         }
 
         /// <summary>
@@ -1090,19 +1105,13 @@ namespace Desktop_Fences
         /// </summary>
         private static double GetNoteFontSize(string fontSize)
         {
-            double result;
-            switch (fontSize?.ToLower())
+            return fontSize?.ToLower() switch
             {
-                case "small": return 11;
-                case "large": return 16;
-                case "extra large": return 20;
-                default: return 14; // Medium
-
-                    LogManager.Log(LogManager.LogLevel.Debug, LogManager.LogCategory.FenceCreation,
-        $"GetNoteFontSize: '{fontSize}' -> {result}");
-                    return result;
-
-            }
+                "small" => 11,
+                "large" => 16,
+                "extra large" => 20,
+                _ => 14
+            };
         }
 
         /// <summary>
@@ -1170,7 +1179,7 @@ namespace Desktop_Fences
                 LogManager.Log(LogManager.LogLevel.Debug, LogManager.LogCategory.UI,
                     $"Applied note scheme: BG={fenceColor}, FG={noteTextBox.Foreground}");
             }
-            catch (Exception ex)
+            catch
             {
                 // Safe defaults
                 noteTextBox.Background = Brushes.Transparent;

@@ -18,6 +18,63 @@ namespace Desktop_Fences
         private static TabControl _tabControl;
         private static Window _optionsWindow;
         private static Color _userAccentColor;
+        private static bool _didSaveOptions = false;
+        private static bool _shortcutSettingsDirty = false;
+        private static StylePreviewSnapshot _openingStyleSnapshot;
+
+        private sealed class StylePreviewSnapshot
+        {
+            public bool EnableWin11Glass;
+            public bool EnableChameleonMode;
+            public bool DisableFenceScrollbars;
+            public bool EnableSounds;
+            public int TintValue;
+            public int MenuTintValue;
+            public int GlassBrightness;
+            public int GlassTintStrength;
+            public int GlassDialogOpacity;
+            public int GlassCornerRadius;
+            public string ThemeMode;
+            public string GlassBlurStyle;
+            public string SelectedColor;
+            public LaunchEffectsManager.LaunchEffect LaunchEffect;
+
+            public static StylePreviewSnapshot Capture() => new StylePreviewSnapshot
+            {
+                EnableWin11Glass = SettingsManager.EnableWin11Glass,
+                EnableChameleonMode = SettingsManager.EnableChameleonMode,
+                DisableFenceScrollbars = SettingsManager.DisableFenceScrollbars,
+                EnableSounds = SettingsManager.EnableSounds,
+                TintValue = SettingsManager.TintValue,
+                MenuTintValue = SettingsManager.MenuTintValue,
+                GlassBrightness = SettingsManager.GlassBrightness,
+                GlassTintStrength = SettingsManager.GlassTintStrength,
+                GlassDialogOpacity = SettingsManager.GlassDialogOpacity,
+                GlassCornerRadius = SettingsManager.GlassCornerRadius,
+                ThemeMode = SettingsManager.ThemeMode,
+                GlassBlurStyle = SettingsManager.GlassBlurStyle,
+                SelectedColor = SettingsManager.SelectedColor,
+                LaunchEffect = SettingsManager.LaunchEffect
+            };
+
+            public void Restore()
+            {
+                SettingsManager.EnableWin11Glass = EnableWin11Glass;
+                SettingsManager.EnableChameleonMode = EnableChameleonMode;
+                SettingsManager.DisableFenceScrollbars = DisableFenceScrollbars;
+                SettingsManager.EnableSounds = EnableSounds;
+                SettingsManager.TintValue = TintValue;
+                SettingsManager.MenuTintValue = MenuTintValue;
+                SettingsManager.GlassBrightness = GlassBrightness;
+                SettingsManager.GlassTintStrength = GlassTintStrength;
+                SettingsManager.GlassDialogOpacity = GlassDialogOpacity;
+                SettingsManager.GlassCornerRadius = GlassCornerRadius;
+                SettingsManager.ThemeMode = ThemeMode;
+                SettingsManager.GlassBlurStyle = GlassBlurStyle;
+                SettingsManager.SelectedColor = SelectedColor;
+                SettingsManager.LaunchEffect = LaunchEffect;
+            }
+        }
 
         // Colors for tabs
         private static readonly Color ColorStyle = Color.FromRgb(128, 0, 128); // Purple
@@ -33,10 +90,13 @@ namespace Desktop_Fences
             {
                 var p = Win11ThemeManager.GetPalette();
                 _userAccentColor = p.AccentColor;
+                _didSaveOptions = false;
+                _shortcutSettingsDirty = false;
+                _openingStyleSnapshot = StylePreviewSnapshot.Capture();
 
                 _optionsWindow = new Window
                 {
-                    Title = "Desktop Fences + Options",
+                    Title = "WinFences Options",
                     Width = 860,
                     Height = 760,
                     WindowStartupLocation = WindowStartupLocation.CenterScreen,
@@ -113,14 +173,25 @@ namespace Desktop_Fences
                 mainBorder.Child = mainGrid;
                 _optionsWindow.Content = mainBorder;
                 _optionsWindow.KeyDown += (s, e) => { if (e.Key == Key.Enter) SaveOptions(); else if (e.Key == Key.Escape) _optionsWindow.Close(); };
+                _optionsWindow.Closed += (s, e) =>
+                {
+                    if (!_didSaveOptions && _openingStyleSnapshot != null)
+                    {
+                        _openingStyleSnapshot.Restore();
+                        Win11ThemeManager.NotifySettingsChanged();
+                    }
+                };
                 Win11ThemeManager.ApplyDialogGlass(_optionsWindow, mainBorder, headerBorder);
-                // Add Pause Here:
+
                 AutoOrganizeManager.Pause();
-
-                _optionsWindow.ShowDialog();
-
-                // Add Resume Here:
-                AutoOrganizeManager.Resume();
+                try
+                {
+                    _optionsWindow.ShowDialog();
+                }
+                finally
+                {
+                    AutoOrganizeManager.Resume();
+                }
 
             }
             catch (Exception ex)
@@ -414,10 +485,6 @@ namespace Desktop_Fences
                     if (eff != null && eff.SelectedIndex >= 0)
                     {
                         SettingsManager.LaunchEffect = (LaunchEffectsManager.LaunchEffect)eff.SelectedIndex;
-                        foreach (dynamic f in FenceDataManager.FenceData.ToList())
-                        {
-                            FenceManager.UpdateFenceProperty(f, "CustomLaunchEffect", null, "Global LaunchEffect");
-                        }
                     }
                 }
             }
@@ -429,7 +496,8 @@ namespace Desktop_Fences
             TabItem t = new TabItem();
             StackPanel c = new StackPanel();
 
-            var firstFence = FenceDataManager.FenceData.FirstOrDefault();
+            var firstFence = FenceDataManager.FenceData.FirstOrDefault(f => f.ItemsType?.ToString() != "Note")
+                             ?? FenceDataManager.FenceData.FirstOrDefault();
             string curIconSize = firstFence?.IconSize?.ToString() ?? "Medium";
             int curSpacing = 5;
             try { curSpacing = Convert.ToInt32(firstFence?.IconSpacing?.ToString() ?? "5"); } catch { }
@@ -443,28 +511,48 @@ namespace Desktop_Fences
             int curBorderThick = 2;
             try { curBorderThick = Convert.ToInt32(firstFence?.FenceBorderThickness?.ToString() ?? "2"); } catch { }
 
-            CreateSectionHeader(c, "Значки", _userAccentColor);
-            CreateLabeledComboBox(c, "Размер значков", "ScIconSize", new[] { "Tiny", "Small", "Medium", "Large", "Huge" }, curIconSize);
-            CreateSliderControl(c, "Отступ значков", "ScIconSpacing", curSpacing, 30, 0);
-            CreateLabeledComboBox(c, "Цвет текста", "ScTextColor", new[] { "Default", "White", "Black", "Gray", "Blue", "Red", "Green", "Yellow", "Orange", "Purple" }, curTextColor);
-            CreateCheckBox(c, "Отключить тень текста", "ScDisableShadow", curNoShadow);
-            CreateCheckBox(c, "Чёрно-белые значки", "ScGrayscale", curGrayscale);
+            CreateSectionHeader(c, LocalizationManager.T("Icons"), _userAccentColor);
+            CreateLabeledComboBox(c, LocalizationManager.T("Icon Size"), "ScIconSize", new[] { "Tiny", "Small", "Medium", "Large", "Huge" }, curIconSize);
+            CreateSliderControl(c, LocalizationManager.T("Icon Spacing"), "ScIconSpacing", curSpacing, 30, 0);
+            CreateLabeledComboBox(c, LocalizationManager.T("Text Color"), "ScTextColor", new[] { "Default", "White", "Black", "Gray", "Blue", "Red", "Green", "Yellow", "Orange", "Purple" }, curTextColor);
+            CreateCheckBox(c, LocalizationManager.T("Disable Text Shadow"), "ScDisableShadow", curNoShadow);
+            CreateCheckBox(c, LocalizationManager.T("Grayscale Icons"), "ScGrayscale", curGrayscale);
 
-            CreateSectionHeader(c, "Заголовок", _userAccentColor);
-            CreateLabeledComboBox(c, "Размер заголовка", "ScTitleSize", new[] { "Small", "Medium", "Large" }, curTitleSize);
-            CreateLabeledComboBox(c, "Цвет заголовка", "ScTitleColor", new[] { "Default", "White", "Black", "Gray", "Blue", "Red", "Green", "Yellow", "Orange", "Purple" }, curTitleColor);
-            CreateCheckBox(c, "Жирный шрифт заголовка", "ScBoldTitle", curBoldTitle);
+            CreateSectionHeader(c, LocalizationManager.T("Title"), _userAccentColor);
+            CreateLabeledComboBox(c, LocalizationManager.T("Title Size"), "ScTitleSize", new[] { "Small", "Medium", "Large" }, curTitleSize);
+            CreateLabeledComboBox(c, LocalizationManager.T("Title Color"), "ScTitleColor", new[] { "Default", "White", "Black", "Gray", "Blue", "Red", "Green", "Yellow", "Orange", "Purple" }, curTitleColor);
+            CreateCheckBox(c, LocalizationManager.T("Bold Title Text"), "ScBoldTitle", curBoldTitle);
 
-            CreateSectionHeader(c, "Рамка контейнера", _userAccentColor);
-            CreateLabeledComboBox(c, "Цвет рамки", "ScBorderColor", new[] { "Default", "White", "Black", "Gray", "Blue", "Red", "Green", "Yellow", "Orange", "Purple" }, curBorderColor);
-            CreateSliderControl(c, "Толщина рамки", "ScBorderThickness", curBorderThick, 10, 0);
+            CreateSectionHeader(c, LocalizationManager.T("Fence Border"), _userAccentColor);
+            CreateLabeledComboBox(c, LocalizationManager.T("Border Color"), "ScBorderColor", new[] { "Default", "White", "Black", "Gray", "Blue", "Red", "Green", "Yellow", "Orange", "Purple" }, curBorderColor);
+            CreateSliderControl(c, LocalizationManager.T("Border Thickness"), "ScBorderThickness", curBorderThick, 10, 0);
 
-            Button applyBtn = CreateStyledButton("Применить ко всем контейнерам", _userAccentColor);
+            foreach (var child in c.Children)
+            {
+                if (child is CheckBox cb)
+                {
+                    cb.Checked += (s, e) => _shortcutSettingsDirty = true;
+                    cb.Unchecked += (s, e) => _shortcutSettingsDirty = true;
+                }
+                else if (child is Grid g)
+                {
+                    foreach (var sl in g.Children.OfType<Slider>())
+                        sl.ValueChanged += (s, e) => _shortcutSettingsDirty = true;
+                    foreach (var cmb in g.Children.OfType<ComboBox>())
+                        cmb.SelectionChanged += (s, e) => _shortcutSettingsDirty = true;
+                }
+            }
+
+            Button applyBtn = CreateStyledButton(LocalizationManager.T("Apply to All Fences"), _userAccentColor);
             applyBtn.Height = 36;
             applyBtn.Width = 260;
             applyBtn.HorizontalAlignment = HorizontalAlignment.Left;
             applyBtn.Margin = new Thickness(8, 14, 0, 10);
-            applyBtn.Click += (s, e) => ApplyShortcutSettingsToAllFences(c);
+            applyBtn.Click += (s, e) =>
+            {
+                _shortcutSettingsDirty = false;
+                ApplyShortcutSettingsToAllFences(c);
+            };
             c.Children.Add(applyBtn);
 
             t.Content = new ScrollViewer { Content = c, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
@@ -499,11 +587,15 @@ namespace Desktop_Fences
 
             foreach (dynamic f in FenceDataManager.FenceData.ToList())
             {
-                FenceManager.UpdateFenceProperty(f, "IconSize", iconSize, "Shortcut Settings");
-                FenceManager.UpdateFenceProperty(f, "IconSpacing", spacing.ToString(), "Shortcut Settings");
-                FenceManager.UpdateFenceProperty(f, "TextColor", textColor == "Default" ? null : textColor, "Shortcut Settings");
-                FenceManager.UpdateFenceProperty(f, "DisableTextShadow", noShadow.ToString().ToLower(), "Shortcut Settings");
-                FenceManager.UpdateFenceProperty(f, "GrayscaleIcons", grayscale.ToString().ToLower(), "Shortcut Settings");
+                bool isNote = string.Equals(f.ItemsType?.ToString(), "Note", StringComparison.OrdinalIgnoreCase);
+                if (!isNote)
+                {
+                    FenceManager.UpdateFenceProperty(f, "IconSize", iconSize, "Shortcut Settings");
+                    FenceManager.UpdateFenceProperty(f, "IconSpacing", spacing.ToString(), "Shortcut Settings");
+                    FenceManager.UpdateFenceProperty(f, "TextColor", textColor == "Default" ? null : textColor, "Shortcut Settings");
+                    FenceManager.UpdateFenceProperty(f, "DisableTextShadow", noShadow.ToString().ToLower(), "Shortcut Settings");
+                    FenceManager.UpdateFenceProperty(f, "GrayscaleIcons", grayscale.ToString().ToLower(), "Shortcut Settings");
+                }
                 FenceManager.UpdateFenceProperty(f, "TitleTextSize", titleSize, "Shortcut Settings");
                 FenceManager.UpdateFenceProperty(f, "TitleTextColor", titleColor == "Default" ? null : titleColor, "Shortcut Settings");
                 FenceManager.UpdateFenceProperty(f, "BoldTitleText", boldTitle.ToString().ToLower(), "Shortcut Settings");
@@ -555,24 +647,12 @@ namespace Desktop_Fences
             btnBound.Margin = new Thickness(0, 0, 0, 15);
             btnBound.HorizontalAlignment = HorizontalAlignment.Left;
 
-            // Enable ONLY if Auto-Reposition is OFF (Manual Mode)
-            btnBound.IsEnabled = !SettingsManager.AllowAutoReposition;
-
-            if (btnBound.IsEnabled)
+            btnBound.IsEnabled = true;
+            btnBound.Click += (s, e) =>
             {
-                btnBound.Click += (s, e) =>
-                {
-                    // This calls the wrapper that handles the variable flipping
-                    FenceManager.ForceRepositionAllFences();
-
-                    MessageBoxesManager.ShowOKOnlyMessageBoxForm("All fences have been checked and moved within valid screen bounds.", "Success");
-                };
-            }
-            else
-            {
-                btnBound.Opacity = 0.90;
-                btnBound.ToolTip = "Auto-reposition is active (Hidden Setting). Fences are already managed automatically.";
-            }
+                FenceManager.ForceRepositionAllFences();
+                MessageBoxesManager.ShowOKOnlyMessageBoxForm("All fences have been checked and moved within valid screen bounds.", "Success");
+            };
 
             c.Children.Add(btnBound);
 
@@ -887,7 +967,7 @@ namespace Desktop_Fences
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) });
             g.Children.Add(new TextBlock { Text = "Color", FontSize = 13, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 10, 0) });
             ComboBox cb = new ComboBox { Name = "ColorComboBox", Height = 25, FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
-            foreach (string c in new[] { "Gray", "Black", "White", "Beige", "Green", "Purple", "Fuchsia", "Yellow", "Orange", "Red", "Blue", "Bismark" }) cb.Items.Add(c);
+            foreach (string c in new[] { "Gray", "Black", "White", "Beige", "Green", "Teal", "Purple", "Fuchsia", "Yellow", "Orange", "Red", "Blue", "Bismark" }) cb.Items.Add(c);
             cb.SelectedItem = SettingsManager.SelectedColor;
             Grid.SetColumn(cb, 1); g.Children.Add(cb); p.Children.Add(g);
         }
@@ -1065,7 +1145,18 @@ namespace Desktop_Fences
 
                 // 3. Tools
                 var toolsContent = (StackPanel)((TabItem)_tabControl.Items[3]).Content;
-                foreach (var child in toolsContent.Children) if (child is CheckBox cb && cb.Name == "EnableAutoBackup") SettingsManager.EnableAutoBackup = cb.IsChecked == true;
+                foreach (var child in toolsContent.Children)
+                {
+                    if (child is CheckBox cb && cb.Name == "EnableAutoBackup")
+                    {
+                        bool prevAutoBackup = SettingsManager.EnableAutoBackup;
+                        SettingsManager.EnableAutoBackup = cb.IsChecked == true;
+                        if (SettingsManager.EnableAutoBackup && !prevAutoBackup)
+                        {
+                            BackupManager.InitializeAutoBackup();
+                        }
+                    }
+                }
 
                 // 4. Hotkeys (NEW)
                 var hotkeysContent = (StackPanel)((ScrollViewer)((TabItem)_tabControl.Items[5]).Content).Content;
@@ -1124,7 +1215,7 @@ namespace Desktop_Fences
                     // Propagate the new hotkeys across all existing profiles
                     SettingsManager.BroadcastHotkeysToAllProfiles();
 
-                    MessageBoxesManager.ShowOKOnlyMessageBoxForm("Global Hotkey changes have been saved and applied to all profiles.\n\nPlease restart Desktop Fences to activate the new shortcuts.", "Restart Required");
+                    MessageBoxesManager.ShowOKOnlyMessageBoxForm("Global Hotkey changes have been saved and applied to all profiles.\n\nPlease restart WinFences to activate the new shortcuts.", "Restart Required");
                 }
 
                 // 5. Smart Desktop (Auto-Organize)
@@ -1195,18 +1286,32 @@ namespace Desktop_Fences
                     SettingsManager.EnableBackgroundValidationLogging = false;
 
                 SettingsManager.SetEnabledLogCategories(newEnabledCategories);
+
+                if (_openingStyleSnapshot != null && SettingsManager.LaunchEffect != _openingStyleSnapshot.LaunchEffect)
+                {
+                    foreach (dynamic f in FenceDataManager.FenceData.ToList())
+                    {
+                        FenceManager.UpdateFenceProperty(f, "CustomLaunchEffect", null, "Global LaunchEffect");
+                    }
+                }
+
                 SettingsManager.SaveSettings();
 
-                // Apply Shortcut Settings after SaveSettings() so FenceManager.ReloadFences() -> LoadSettings() reads the newly saved options.json
-                var shortcutContent = (StackPanel)((ScrollViewer)((TabItem)_tabControl.Items[2]).Content).Content;
-                ApplyShortcutSettingsToAllFences(shortcutContent);
+                // Apply Shortcut Settings only when edited, after SaveSettings() so ReloadFences() -> LoadSettings() reads updated options.json
+                if (_shortcutSettingsDirty)
+                {
+                    var shortcutContent = (StackPanel)((ScrollViewer)((TabItem)_tabControl.Items[2]).Content).Content;
+                    ApplyShortcutSettingsToAllFences(shortcutContent);
+                    _shortcutSettingsDirty = false;
+                }
 
                 LogManager.Log(LogManager.LogLevel.Info, LogManager.LogCategory.Settings, "Options saved successfully");
 
-                if (tempPortalImageState != newPortalWatermarkState) TrayManager.reloadAllFences();
+                if (tempPortalImageState != newPortalWatermarkState) _ = TrayManager.reloadAllFences();
                 TrayManager.Instance?.UpdateTrayIcon();
                 Win11ThemeManager.NotifySettingsChanged();
 
+                _didSaveOptions = true;
                 _optionsWindow.Close();
             }
             catch (Exception ex)
@@ -1289,7 +1394,7 @@ namespace Desktop_Fences
                     {
                         BackupManager.RestoreFromBackup(d.SelectedPath);
                         _optionsWindow.Close();
-                        TrayManager.reloadAllFences();
+                        _ = TrayManager.reloadAllFences();
                     }
                 }
             }

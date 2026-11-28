@@ -57,8 +57,12 @@ namespace DesktopFences
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern IntPtr GetModuleHandle(string lpModuleName);
 
-        [DllImport("user32.dll", CharSet = CharSet.Auto)]
-        private static extern IntPtr SendMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+        [DllImport("user32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+        private static extern IntPtr SendMessageTimeout(
+            IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam,
+            uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
+
+        private const uint SMTO_ABORTIFHUNG = 0x0002;
 
         // ── State ────────────────────────────────────────────────────────────
         private static IntPtr _hookHandle = IntPtr.Zero;
@@ -116,14 +120,20 @@ namespace DesktopFences
                 _lastClickTime = 0;
                 _lastClickPoint = default;
 
-                IntPtr hWnd = WindowFromPoint(pt);
-
-                if (IsDesktopWindow(hWnd) && !HasSelectedDesktopIcon(hWnd))
+                // Never call WindowFromPoint / SendMessage synchronously inside WH_MOUSE_LL hook callback
+                POINT clickPt = pt;
+                Application.Current?.Dispatcher.BeginInvoke(new Action(() =>
                 {
-                    // FIX: Use BeginInvoke so the mouse hook returns instantly.
-                    // This stops the UI from feeling like it is "following/lagging" your click.
-                    Application.Current?.Dispatcher.BeginInvoke(new Action(() => FenceManager.WakeUpFences()));
-                }
+                    try
+                    {
+                        IntPtr hWnd = WindowFromPoint(clickPt);
+                        if (IsDesktopWindow(hWnd) && !HasSelectedDesktopIcon(hWnd))
+                        {
+                            FenceManager.WakeUpFences();
+                        }
+                    }
+                    catch { }
+                }));
             }
             else
             {
@@ -154,11 +164,11 @@ namespace DesktopFences
             var sb = new System.Text.StringBuilder(256);
             GetClassName(hWnd, sb, sb.Capacity);
 
-            // We only query the list view itself
+            // We only query the list view itself using a non-blocking timeout
             if (sb.ToString() == "SysListView32")
             {
-                int selectedCount = (int)SendMessage(hWnd, LVM_GETSELECTEDCOUNT, IntPtr.Zero, IntPtr.Zero);
-                return selectedCount > 0;
+                IntPtr res = SendMessageTimeout(hWnd, LVM_GETSELECTEDCOUNT, IntPtr.Zero, IntPtr.Zero, SMTO_ABORTIFHUNG, 50, out IntPtr selectedCount);
+                return res != IntPtr.Zero && selectedCount.ToInt32() > 0;
             }
 
             return false;

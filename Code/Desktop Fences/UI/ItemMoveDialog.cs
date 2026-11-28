@@ -412,13 +412,13 @@ namespace Desktop_Fences
         private static void CreateMoveTargetButton(StackPanel parent, string displayText, string prefix,
             dynamic targetFence, int? targetTabIndex, dynamic item, dynamic sourceFence, Window moveWindow, bool isIndented)
         {
+            var palette = Win11ThemeManager.GetPalette();
             Button targetButton = new Button
             {
                 HorizontalContentAlignment = HorizontalAlignment.Left,
-                Background = System.Windows.Media.Brushes.White,
-                BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromRgb(218, 220, 224)),
+                Background = palette.CardBgBrush,
+                BorderBrush = palette.BorderBrush,
                 BorderThickness = new Thickness(1),
-           //     CornerRadius = new CornerRadius(6),
                 Margin = new Thickness(isIndented ? 20 : 0, 2, 0, 2),
                 Padding = new Thickness(12, 10, 12, 10),
                 Cursor = Cursors.Hand,
@@ -436,7 +436,7 @@ namespace Desktop_Fences
                 {
                     Text = prefix,
                     FontSize = 12,
-                    Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(120, 120, 120)),
+                    Foreground = palette.TextSecondaryBrush,
                     Margin = new Thickness(0, 0, 8, 0),
                     VerticalAlignment = VerticalAlignment.Center
                 };
@@ -448,24 +448,24 @@ namespace Desktop_Fences
                 Text = displayText,
                 FontSize = 13,
                 FontWeight = isIndented ? FontWeights.Normal : FontWeights.Medium,
-                Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(32, 33, 36)),
+                Foreground = palette.TextPrimaryBrush,
                 VerticalAlignment = VerticalAlignment.Center
             };
 
             buttonContent.Children.Add(targetText);
             targetButton.Content = buttonContent;
 
-            // Add hover effects
+            // Theme-aware hover effects
             targetButton.MouseEnter += (s, e) =>
             {
-                targetButton.Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(243, 244, 246));
-                targetButton.BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromRgb(66, 133, 244));
+                targetButton.Background = palette.ControlHoverBgBrush;
+                targetButton.BorderBrush = palette.AccentBrush;
             };
 
             targetButton.MouseLeave += (s, e) =>
             {
-                targetButton.Background = System.Windows.Media.Brushes.White;
-                targetButton.BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromRgb(218, 220, 224));
+                targetButton.Background = palette.CardBgBrush;
+                targetButton.BorderBrush = palette.BorderBrush;
             };
 
             // Handle click - perform the actual move
@@ -521,19 +521,39 @@ namespace Desktop_Fences
                 if (targetTabIndex.HasValue)
                 {
                     // Moving to specific tab
-                    var targetTabs = targetFence.Tabs as JArray ?? new JArray();
+                    var targetTabs = targetFence.Tabs as JArray;
+                    if (targetTabs == null)
+                    {
+                        targetTabs = new JArray();
+                        if (targetFence is JObject jTarget) jTarget["Tabs"] = targetTabs;
+                        else targetFence.Tabs = targetTabs;
+                    }
                     if (targetTabIndex.Value >= 0 && targetTabIndex.Value < targetTabs.Count)
                     {
                         var targetTab = targetTabs[targetTabIndex.Value] as JObject;
-                        destItems = targetTab?["Items"] as JArray ?? new JArray();
-                        string tabName = targetTab?["TabName"]?.ToString() ?? $"Tab {targetTabIndex.Value}";
-                        destinationDescription = $"tab '{tabName}' in fence '{targetFence.Title}'";
+                        if (targetTab != null)
+                        {
+                            destItems = targetTab["Items"] as JArray;
+                            if (destItems == null)
+                            {
+                                destItems = new JArray();
+                                targetTab["Items"] = destItems;
+                            }
+                            string tabName = targetTab["TabName"]?.ToString() ?? $"Tab {targetTabIndex.Value}";
+                            destinationDescription = $"tab '{tabName}' in fence '{targetFence.Title}'";
+                        }
                     }
                 }
                 else
                 {
                     // Moving to fence main Items
-                    destItems = targetFence.Items as JArray ?? new JArray();
+                    destItems = targetFence.Items as JArray;
+                    if (destItems == null)
+                    {
+                        destItems = new JArray();
+                        if (targetFence is JObject jTarget) jTarget["Items"] = destItems;
+                        else targetFence.Items = destItems;
+                    }
                     destinationDescription = $"main area of fence '{targetFence.Title}'";
                 }
 

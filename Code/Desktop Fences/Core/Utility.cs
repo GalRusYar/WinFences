@@ -268,25 +268,125 @@ namespace Desktop_Fences
         }
 
 
+        public static string GetMenuSymbol()
+        {
+            string[] menuSymbols = { "♥", "☰", "≣", "𓃑" };
+            int menuIdx = SettingsManager.MenuIcon;
+            if (menuIdx < 0 || menuIdx >= menuSymbols.Length) menuIdx = 0;
+            return menuSymbols[menuIdx];
+        }
+
+        public static string GetLockSymbol(bool isLocked)
+        {
+            string[] lockSymbols = { "🛡️", "🔑", "🔐", "🔒" };
+            int lockIdx = SettingsManager.LockIcon;
+            if (lockIdx < 0 || lockIdx >= lockSymbols.Length) lockIdx = 0;
+            return isLocked ? lockSymbols[lockIdx] : (lockIdx == 3 ? "🔓" : lockSymbols[lockIdx]);
+        }
+
+        public static DockPanel FindFenceDockPanel(Window win)
+        {
+            var border = win?.Content as Border;
+            if (border == null) return null;
+            if (border.Child is DockPanel dp) return dp;
+            if (border.Child is Grid grid) return grid.Children.OfType<DockPanel>().FirstOrDefault();
+            return null;
+        }
+
+        public static System.Windows.Controls.Image FindIconImage(StackPanel sp)
+        {
+            if (sp == null) return null;
+            var directImg = sp.Children.OfType<System.Windows.Controls.Image>().FirstOrDefault();
+            if (directImg != null) return directImg;
+            foreach (var grid in sp.Children.OfType<Grid>())
+            {
+                var nested = grid.Children.OfType<System.Windows.Controls.Image>().FirstOrDefault();
+                if (nested != null) return nested;
+            }
+            return null;
+        }
+
+        public static BitmapSource ConvertToGrayscalePreservingAlpha(BitmapSource source)
+        {
+            if (source == null) return null;
+            var bgra = source.Format == PixelFormats.Bgra32
+                ? source
+                : new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
+
+            int width = bgra.PixelWidth;
+            int height = bgra.PixelHeight;
+            int stride = width * 4;
+            byte[] pixels = new byte[height * stride];
+            bgra.CopyPixels(pixels, stride, 0);
+
+            for (int i = 0; i < pixels.Length; i += 4)
+            {
+                byte gray = (byte)(0.114 * pixels[i] + 0.587 * pixels[i + 1] + 0.299 * pixels[i + 2]);
+                pixels[i] = gray;
+                pixels[i + 1] = gray;
+                pixels[i + 2] = gray;
+                // Keep pixels[i + 3] alpha channel intact!
+            }
+
+            var wb = BitmapSource.Create(width, height, bgra.DpiX, bgra.DpiY, PixelFormats.Bgra32, null, pixels, stride);
+            if (wb.CanFreeze && !wb.IsFrozen) wb.Freeze();
+            return wb;
+        }
+
+        public static double TryParseDoubleInvariant(object value, double fallback = 0)
+        {
+            if (value == null) return fallback;
+            if (value is double d) return d;
+            if (value is int i) return i;
+            if (value is long l) return l;
+            if (double.TryParse(value.ToString(), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out double parsed))
+                return parsed;
+            if (double.TryParse(value.ToString(), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.CurrentCulture, out double currentParsed))
+                return currentParsed;
+            return fallback;
+        }
+
+        [DllImport("shcore.dll")]
+        private static extern int GetDpiForMonitor(IntPtr hmonitor, int dpiType, out uint dpiX, out uint dpiY);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr MonitorFromPoint(POINT_API pt, uint dwFlags);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct POINT_API { public int X; public int Y; }
+
+        public static double GetMonitorDpiScale(System.Drawing.Point physicalPt)
+        {
+            try
+            {
+                IntPtr hMon = MonitorFromPoint(new POINT_API { X = physicalPt.X, Y = physicalPt.Y }, 2);
+                if (hMon != IntPtr.Zero && GetDpiForMonitor(hMon, 0, out uint dpiX, out _) == 0 && dpiX > 0)
+                {
+                    return dpiX / 96.0;
+                }
+            }
+            catch { }
+            try
+            {
+                using (var g = System.Drawing.Graphics.FromHwnd(IntPtr.Zero))
+                    return g.DpiX / 96.0;
+            }
+            catch { return 1.0; }
+        }
+
+        public static Point PhysicalToDip(System.Drawing.Point physicalPt)
+        {
+            double scale = GetMonitorDpiScale(physicalPt);
+            return new Point(physicalPt.X / scale, physicalPt.Y / scale);
+        }
+
         public static void UpdateFenceVisuals()
         {
             if (System.Windows.Application.Current == null) return;
 
             System.Windows.Application.Current.Dispatcher.Invoke(() =>
             {
-                // 1. Prepare Symbols
-                string[] menuSymbols = { "♥", "☰", "≣", "𓃑" };
-                string[] lockSymbols = { "🛡️", "🔑", "🔐", "🔒" };
-
-                int menuIdx = SettingsManager.MenuIcon;
-                if (menuIdx < 0 || menuIdx >= menuSymbols.Length) menuIdx = 0;
-
-                int lockIdx = SettingsManager.LockIcon;
-                if (lockIdx < 0 || lockIdx >= lockSymbols.Length) lockIdx = 0;
-
-                string menuSymbol = menuSymbols[menuIdx];
-                string lockSymbol = lockSymbols[lockIdx];
-                double iconOpacity = (double)SettingsManager.MenuTintValue / 100.0;
+                string menuSymbol = GetMenuSymbol();
 
                 // Get Data List Once
                 var allFences = FenceManager.GetFenceData();
@@ -350,7 +450,7 @@ namespace Desktop_Fences
                     var menuIcon = FindChild<TextBlock>(win, "FenceMenuIcon");
                     if (menuIcon != null)
                     {
-                        menuIcon.Text = "☰";
+                        menuIcon.Text = menuSymbol;
                     }
 
                     var lockIcon = FindChild<TextBlock>(win, "FenceLockIcon");
@@ -364,7 +464,7 @@ namespace Desktop_Fences
                             else try { lockedStr = fenceData.IsLocked?.ToString(); } catch { }
                             isLocked = lockedStr?.ToLower() == "true";
                         }
-                        lockIcon.Text = isLocked ? "🔒" : "🔓";
+                        lockIcon.Text = GetLockSymbol(isLocked);
                         lockIcon.Foreground = isLocked ? System.Windows.Media.Brushes.Red : System.Windows.Media.Brushes.White;
                     }
 
@@ -377,8 +477,7 @@ namespace Desktop_Fences
 
                         if (type == "Note" && fenceData != null)
                         {
-                            var border = win.Content as Border;
-                            var dockPanel = border?.Child as DockPanel;
+                            var dockPanel = FindFenceDockPanel(win);
                             var noteTextBox = dockPanel?.Children.OfType<TextBox>().FirstOrDefault();
 
                             if (noteTextBox != null)
@@ -540,13 +639,21 @@ namespace Desktop_Fences
         {
             try
             {
-                // 1. PATH CORRECTION
+                // 1. PATH CORRECTION (resolve against active profile directory first)
                 if (!System.IO.Path.IsPathRooted(path))
                 {
-                    string exeDir = AppDomain.CurrentDomain.BaseDirectory;
-                    // If path is relative, assume it's in the Shortcuts folder relative to EXE
-                    string checkPath = System.IO.Path.Combine(exeDir, path);
-                    if (System.IO.File.Exists(checkPath)) path = checkPath;
+                    string profilePath = ProfileManager.GetProfileFilePath(path);
+                    if (System.IO.File.Exists(profilePath) || System.IO.Directory.Exists(profilePath))
+                    {
+                        path = profilePath;
+                    }
+                    else
+                    {
+                        string exeDir = AppDomain.CurrentDomain.BaseDirectory;
+                        string checkPath = System.IO.Path.Combine(exeDir, path);
+                        if (System.IO.File.Exists(checkPath) || System.IO.Directory.Exists(checkPath))
+                            path = checkPath;
+                    }
                 }
 
                 SHFILEINFO shinfo = new SHFILEINFO();

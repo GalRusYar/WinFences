@@ -14,6 +14,7 @@ namespace Desktop_Fences
         private TargetChecker _targetChecker;
         private static bool _desktopIsShown = false;
         private static Mutex _mutex;
+        private static bool _isPrimaryInstance = false;
         private const string UNIQUE_APP_NAME = "Global\\DesktopFences_Mutex_UniqueId_v2";
 
 
@@ -21,6 +22,20 @@ namespace Desktop_Fences
         private void Application_Startup(object sender, StartupEventArgs e)
         {
             this.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            AppDomain.CurrentDomain.ProcessExit += (s, ev) =>
+            {
+                if (_isPrimaryInstance)
+                {
+                    try { FenceManager.RestoreStashedDesktopShortcuts(); } catch { }
+                }
+            };
+            AppDomain.CurrentDomain.UnhandledException += (s, ev) =>
+            {
+                if (_isPrimaryInstance)
+                {
+                    try { FenceManager.RestoreStashedDesktopShortcuts(); } catch { }
+                }
+            };
             this.DispatcherUnhandledException += (s, exArgs) =>
             {
                 try { System.IO.File.WriteAllText(System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "crash.txt"), exArgs.Exception.ToString()); } catch { }
@@ -47,15 +62,11 @@ namespace Desktop_Fences
             _mutex = new Mutex(true, UNIQUE_APP_NAME, out isNewInstance);
 
             // Only exit if it's not a new instance AND the user hasn't explicitly disabled the check
-            if (false && !isNewInstance && !SettingsManager.DisableSingleInstance)
+            if (!isNewInstance && !SettingsManager.DisableSingleInstance)
             {
                 // --- DEBUGGING GHOSTS START ---
                 try
                 {
-                    string debugLog = $"[{DateTime.Now}] Instance 2 Started.\n";
-                    debugLog += $"Args (e.Args): {string.Join(" | ", e.Args)}\n";
-                    debugLog += $"Args (Environment): {string.Join(" | ", Environment.GetCommandLineArgs())}\n";
-
                     bool isDrawCommand = e.Args.Any(arg => arg.IndexOf("-create", StringComparison.OrdinalIgnoreCase) >= 0)
                                          || Environment.GetCommandLineArgs().Any(arg => arg.IndexOf("-create", StringComparison.OrdinalIgnoreCase) >= 0);
 
@@ -74,6 +85,7 @@ namespace Desktop_Fences
                 Shutdown();
                 return;
             }
+            _isPrimaryInstance = true;
             // --- SINGLE INSTANCE PROTECTION END ---
 
             try
@@ -195,22 +207,26 @@ namespace Desktop_Fences
 
         protected override void OnExit(ExitEventArgs e)
         {
-            FenceManager.RestoreStashedDesktopShortcuts();
-            InterCore.Cleanup();
-            try
+            if (_isPrimaryInstance)
             {
-                GlobalHotkeyManager.StopMonitoring();
-            }
-            catch { }
+                FenceManager.RestoreStashedDesktopShortcuts();
+                InterCore.Cleanup();
+                try
+                {
+                    GlobalHotkeyManager.StopMonitoring();
+                }
+                catch { }
 
-            // --- NEW: Stop Desktop Double-Click Listener ---
-            try
-            {
-                DesktopMouseHook.Stop();
-            }
-            catch { }
+                try
+                {
+                    DesktopMouseHook.Stop();
+                }
+                catch { }
 
-            _trayManager?.Dispose();
+                _trayManager?.Dispose();
+                try { _mutex?.ReleaseMutex(); } catch { }
+            }
+            try { _mutex?.Dispose(); } catch { }
             base.OnExit(e);
         }
 

@@ -44,42 +44,71 @@ namespace Desktop_Fences
 
         private static async Task ProcessLoadQueue(CancellationToken token)
         {
-            while (!token.IsCancellationRequested)
+            try
             {
-                try
+                while (!token.IsCancellationRequested)
                 {
                     int processed = 0;
-                    // Batch size of 15 prevents stuttering
-                    while (processed < 15 && _loadQueue.TryDequeue(out var request))
+                    try
                     {
-                        if (token.IsCancellationRequested) break;
-
-                        ImageSource icon = null;
-                        lock (IconManager.IconCache)
+                        // Batch size of 15 prevents stuttering
+                        while (processed < 15 && _loadQueue.TryDequeue(out var request))
                         {
-                            if (IconManager.IconCache.TryGetValue(request.FilePath, out var cached))
-                                icon = cached;
-                        }
+                            if (token.IsCancellationRequested) break;
 
-                        if (icon == null)
-                        {
-                            icon = IconManager.GetIconForFile(request.TargetPath, request.FilePath, request.IsFolder, request.IsLink, request.IsShortcut, request.IconDict);
-                            if (icon != null && icon.CanFreeze && !icon.IsFrozen) icon.Freeze();
-                        }
-
-                        if (icon != null)
-                        {
-                            await Application.Current.Dispatcher.InvokeAsync(() =>
+                            try
                             {
-                                request.TargetImage.Source = icon;
-                                request.OnLoaded?.Invoke();
-                            }, System.Windows.Threading.DispatcherPriority.Background);
+                                ImageSource icon = null;
+                                lock (IconManager.IconCache)
+                                {
+                                    if (IconManager.IconCache.TryGetValue(request.FilePath, out var cached))
+                                        icon = cached;
+                                }
+
+                                if (icon == null)
+                                {
+                                    icon = IconManager.GetIconForFile(request.TargetPath, request.FilePath, request.IsFolder, request.IsLink, request.IsShortcut, request.IconDict);
+                                    if (icon != null && icon.CanFreeze && !icon.IsFrozen) icon.Freeze();
+                                }
+
+                                if (icon != null)
+                                {
+                                    var dispatcher = Application.Current?.Dispatcher;
+                                    if (dispatcher != null)
+                                    {
+                                        await dispatcher.InvokeAsync(() =>
+                                        {
+                                            request.TargetImage.Source = icon;
+                                            request.OnLoaded?.Invoke();
+                                        }, System.Windows.Threading.DispatcherPriority.Background);
+                                    }
+                                }
+                            }
+                            catch (Exception itemEx)
+                            {
+                                LogManager.Log(LogManager.LogLevel.Warn, LogManager.LogCategory.IconHandling,
+                                    $"LazyIconLoader item error for '{request?.FilePath}': {itemEx.Message}");
+                            }
+                            processed++;
                         }
-                        processed++;
+                        await Task.Delay(processed > 0 ? 30 : 100, token);
                     }
-                    await Task.Delay(processed > 0 ? 30 : 100, token);
+                    catch (OperationCanceledException)
+                    {
+                        break;
+                    }
+                    catch (Exception ex)
+                    {
+                        LogManager.Log(LogManager.LogLevel.Warn, LogManager.LogCategory.IconHandling,
+                            $"LazyIconLoader batch error: {ex.Message}");
+                        try { await Task.Delay(100, token); }
+                        catch (OperationCanceledException) { break; }
+                    }
                 }
-                catch { break; }
+            }
+            finally
+            {
+                _isRunning = false;
             }
         }
     }

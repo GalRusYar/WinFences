@@ -41,9 +41,9 @@ namespace Desktop_Fences
             Height = 300;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             ResizeMode = ResizeMode.NoResize;
-            Background = new SolidColorBrush(Color.FromRgb(248, 249, 250));
+            Background = Brushes.Transparent;
             WindowStyle = WindowStyle.None;
-            AllowsTransparency = false;
+            AllowsTransparency = true;
 
 
 

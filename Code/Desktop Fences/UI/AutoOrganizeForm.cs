@@ -29,6 +29,7 @@ namespace Desktop_Fences
         private OrganizeRule _selectedRule;
         private List<OrganizeRule> _localRules;
         private bool _isLoadingRule = false; // Prevents dropdowns from overwriting data during load
+        private bool _hasResumed = false;
 
         private readonly Dictionary<string, string> _presets = new Dictionary<string, string>
         {
@@ -72,14 +73,14 @@ namespace Desktop_Fences
             Height = 700; // Increased Height
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             ResizeMode = ResizeMode.NoResize;
-            Background = new SolidColorBrush(Color.FromRgb(248, 249, 250));
+            Background = Brushes.Transparent;
             WindowStyle = WindowStyle.None;
-            AllowsTransparency = false;
+            AllowsTransparency = true;
 
             Grid mainContainer = new Grid
             {
-                Background = new SolidColorBrush(Color.FromRgb(248, 249, 250)),
-                Margin = new Thickness(8)
+                Background = Brushes.Transparent,
+                Margin = new Thickness(0)
             };
 
             Border mainBorder = new Border
@@ -102,11 +103,19 @@ namespace Desktop_Fences
             mainBorder.Child = rootGrid;
             mainContainer.Children.Add(mainBorder);
             Content = mainContainer;
-            Win11ThemeManager.ApplyDialogGlass(this);
+            Win11ThemeManager.ApplyDialogGlass(this, mainBorder);
 
+            this.Closing += (s, e) => EnsureResumed();
             this.KeyDown += AutoOrganizeForm_KeyDown;
             this.Focusable = true;
             this.Focus();
+        }
+
+        private void EnsureResumed()
+        {
+            if (_hasResumed) return;
+            _hasResumed = true;
+            AutoOrganizeManager.Resume();
         }
 
         private void AutoOrganizeForm_KeyDown(object sender, KeyEventArgs e)
@@ -118,7 +127,7 @@ namespace Desktop_Fences
             }
             else if (e.Key == Key.Escape)
             {
-                AutoOrganizeManager.Resume();
+                EnsureResumed();
                 DialogResult = false;
                 Close();
                 e.Handled = true;
@@ -179,7 +188,7 @@ namespace Desktop_Fences
 
             closeButton.MouseEnter += (s, e) => closeButton.Background = new SolidColorBrush(Color.FromArgb(50, 255, 255, 255));
             closeButton.MouseLeave += (s, e) => closeButton.Background = Brushes.Transparent;
-            closeButton.Click += (s, e) => { AutoOrganizeManager.Resume(); DialogResult = false; Close(); };
+            closeButton.Click += (s, e) => { EnsureResumed(); DialogResult = false; Close(); };
 
             headerGrid.Children.Add(titleText);
             headerGrid.Children.Add(closeButton);
@@ -390,7 +399,7 @@ namespace Desktop_Fences
             Button closeButton = CreateModernSecondaryButton("Close");
             closeButton.MinWidth = 80;
             closeButton.Margin = new Thickness(0, 0, 10, 0);
-            closeButton.Click += (s, e) => { AutoOrganizeManager.Resume(); DialogResult = false; Close(); };
+            closeButton.Click += (s, e) => { EnsureResumed(); DialogResult = false; Close(); };
 
             Button saveButton = new Button
             {

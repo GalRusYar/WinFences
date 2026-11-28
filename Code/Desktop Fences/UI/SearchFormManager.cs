@@ -17,7 +17,7 @@ namespace Desktop_Fences
         #region Private Fields
         private TextBox _searchBox;
         private TextBlock _watermark; // "Search..." text
-        private TextBlock _appTitle;  // "Desktop Fences +" text
+        private TextBlock _appTitle;  // "WinFences" text
         private WrapPanel _resultsPanel;
         private ScrollViewer _scrollViewer;
         private List<SearchResult> _allShortcuts;
@@ -70,8 +70,9 @@ namespace Desktop_Fences
 
         private void InitializeComponent()
         {
+            var palette = Win11ThemeManager.GetPalette();
             // 1. Window Setup
-            this.Title = "Desktop Fences Search";
+            this.Title = "WinFences Search";
             this.Width = WINDOW_WIDTH;
             this.Height = HEADER_HEIGHT + TITLE_HEIGHT; // Initial Compact Size
             this.WindowStartupLocation = WindowStartupLocation.CenterScreen;
@@ -84,13 +85,13 @@ namespace Desktop_Fences
 
             this.Deactivated += (s, e) => this.SafeClose();
 
-            // 2. Main Card (Rounded, White, Shadow)
+            // 2. Main Card (Rounded, Theme-aware, Shadow)
             Border mainBorder = new Border
             {
-                Background = new SolidColorBrush(Color.FromRgb(252, 252, 252)),
+                Background = palette.CardBgBrush,
                 CornerRadius = new CornerRadius(12), // Modern rounded corners
                 BorderThickness = new Thickness(1),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(40, 0, 0, 0)),
+                BorderBrush = palette.BorderBrush,
                 Effect = new DropShadowEffect { BlurRadius = 25, ShadowDepth = 10, Opacity = 0.4, Color = Colors.Black }
             };
 
@@ -103,9 +104,9 @@ namespace Desktop_Fences
 
             _watermark = new TextBlock
             {
-                Text = "Type to search...",
+                Text = LocalizationManager.T("Type to search..."),
                 FontSize = 18,
-                Foreground = Brushes.Gray,
+                Foreground = palette.TextSecondaryBrush,
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(4, 0, 0, 0),
                 IsHitTestVisible = false
@@ -114,12 +115,12 @@ namespace Desktop_Fences
             _searchBox = new TextBox
             {
                 FontSize = 18,
-                FontFamily = new FontFamily("Segoe UI"),
+                FontFamily = Win11ThemeManager.FluentFont,
                 VerticalContentAlignment = VerticalAlignment.Center,
                 BorderThickness = new Thickness(0),
                 Background = Brushes.Transparent,
-                Foreground = Brushes.Black,
-                CaretBrush = Brushes.Black,
+                Foreground = palette.TextPrimaryBrush,
+                CaretBrush = palette.TextPrimaryBrush,
                 Tag = "Search..."
             };
             _searchBox.TextChanged += OnSearchTextChanged;
@@ -133,7 +134,7 @@ namespace Desktop_Fences
             Border separator = new Border
             {
                 BorderThickness = new Thickness(0, 0, 0, 1),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(30, 0, 0, 0)),
+                BorderBrush = palette.BorderBrush,
                 VerticalAlignment = VerticalAlignment.Bottom
             };
             Grid.SetRow(separator, 0);
@@ -146,7 +147,7 @@ namespace Desktop_Fences
             // 1. The App Title (Visible initially)
             _appTitle = new TextBlock
             {
-                Text = "Desktop Fences +",
+                Text = "WinFences",
                 FontSize = 14,
                 FontWeight = FontWeights.Bold,
                 Foreground = new SolidColorBrush(Utility.GetColorFromName(SettingsManager.SelectedColor)),
@@ -285,6 +286,7 @@ namespace Desktop_Fences
             }
 
             // 3. Populate Results
+            var palette = Win11ThemeManager.GetPalette();
             foreach (var match in matches)
             {
                 // Create Icon UI
@@ -308,7 +310,7 @@ namespace Desktop_Fences
                     TextAlignment = TextAlignment.Center,
                     TextWrapping = TextWrapping.Wrap,
                     FontSize = 11,
-                    Foreground = Brushes.Black,
+                    Foreground = palette.TextPrimaryBrush,
                     MaxHeight = 32,
                     TextTrimming = TextTrimming.CharacterEllipsis
                 };

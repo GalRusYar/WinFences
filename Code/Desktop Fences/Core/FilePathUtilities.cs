@@ -333,6 +333,35 @@ namespace Desktop_Fences
         /// Used by: ClearDeadShortcutsFromFence
         /// Category: Dead Shortcut Management
         /// </summary>
+        private static string ResolveProfileRelativePath(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return path;
+            return Path.IsPathRooted(path) ? path : ProfileManager.GetProfileFilePath(path);
+        }
+
+        private static bool IsSpecialOrShellShortcut(string shortcutPath)
+        {
+            try
+            {
+                WshShell shell = new WshShell();
+                IWshShortcut shortcut = (IWshShortcut)shell.CreateShortcut(shortcutPath);
+                string rawTarget = shortcut.TargetPath?.Trim() ?? string.Empty;
+                if (string.IsNullOrEmpty(rawTarget))
+                {
+                    // Store/UWP/MSI-advertised or virtual Shell shortcuts legitimately have an empty TargetPath
+                    return true;
+                }
+                if (rawTarget.StartsWith("::{", StringComparison.OrdinalIgnoreCase) ||
+                    rawTarget.StartsWith("shell:", StringComparison.OrdinalIgnoreCase) ||
+                    rawTarget.StartsWith("ms-", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+
         private static int RemoveDeadItemsFromArray(JArray items)
         {
             int removedCount = 0;
@@ -371,28 +400,38 @@ namespace Desktop_Fences
 
                 try
                 {
-                    bool isShortcut = Path.GetExtension(filename).ToLower() == ".lnk";
+                    string resolvedFilename = ResolveProfileRelativePath(filename);
+                    bool isShortcut = Path.GetExtension(resolvedFilename).ToLower() == ".lnk";
 
                     if (isShortcut)
                     {
-                        // For shortcuts, check the target
-                        if (isFolder)
+                        if (!System.IO.File.Exists(resolvedFilename))
                         {
-                            // Use existing folder checking logic
-                            targetExists = DoesFolderExist(filename, true);
+                            targetExists = false;
+                        }
+                        else if (isFolder)
+                        {
+                            targetExists = DoesFolderExist(resolvedFilename, true);
                         }
                         else
                         {
-                            // For file shortcuts, resolve target and check existence
-                            string targetPath = GetShortcutTargetUnicodeSafe(filename);
-                            targetExists = !string.IsNullOrEmpty(targetPath) &&
-                                         (System.IO.File.Exists(targetPath) || Directory.Exists(targetPath));
+                            string targetPath = GetShortcutTargetUnicodeSafe(resolvedFilename);
+                            if (!string.IsNullOrEmpty(targetPath))
+                            {
+                                string expanded = Environment.ExpandEnvironmentVariables(targetPath);
+                                targetExists = System.IO.File.Exists(expanded) || Directory.Exists(expanded);
+                            }
+                            else
+                            {
+                                // Preserve UWP / Store / Shell / GUID shortcuts whose file exists cleanly
+                                targetExists = IsSpecialOrShellShortcut(resolvedFilename);
+                            }
                         }
                     }
                     else
                     {
-                        // Direct file/folder reference
-                        targetExists = isFolder ? Directory.Exists(filename) : System.IO.File.Exists(filename);
+                        string expanded = Environment.ExpandEnvironmentVariables(resolvedFilename);
+                        targetExists = isFolder ? Directory.Exists(expanded) : System.IO.File.Exists(expanded);
                     }
 
                     // Remove if target doesn't exist
@@ -410,10 +449,8 @@ namespace Desktop_Fences
                 }
                 catch (Exception ex)
                 {
-                    LogManager.Log(LogManager.LogLevel.Error, LogManager.LogCategory.FenceUpdate,
-                        $"Error checking item '{filename}': {ex.Message}. Removing item.");
-                    items.RemoveAt(i);
-                    removedCount++;
+                    LogManager.Log(LogManager.LogLevel.Warn, LogManager.LogCategory.FenceUpdate,
+                        $"Error checking item '{filename}': {ex.Message}. Preserving item to prevent data loss.");
                 }
             }
 
@@ -429,9 +466,8 @@ namespace Desktop_Fences
         {
             try
             {
-                // Delete main shortcut file (same logic as manual Remove)
-                string exeDir = System.IO.Path.GetDirectoryName(System.Reflection.Assembly.GetEntryAssembly().Location);
-                string shortcutPath = System.IO.Path.Combine(exeDir, "Shortcuts", System.IO.Path.GetFileName(filename));
+                string fileNameOnly = System.IO.Path.GetFileName(filename);
+                string shortcutPath = System.IO.Path.Combine(ProfileManager.GetProfileFilePath("Shortcuts"), fileNameOnly);
 
                 if (System.IO.File.Exists(shortcutPath))
                 {
@@ -449,8 +485,7 @@ namespace Desktop_Fences
                 }
 
                 // Delete backup shortcut if it exists (same logic as manual Remove)
-                string tempShortcutsDir = System.IO.Path.Combine(exeDir, "Temp Shortcuts");
-                string backupPath = System.IO.Path.Combine(tempShortcutsDir, System.IO.Path.GetFileName(filename));
+                string backupPath = System.IO.Path.Combine(ProfileManager.GetProfileFilePath("Temp Shortcuts"), fileNameOnly);
 
                 if (System.IO.File.Exists(backupPath))
                 {

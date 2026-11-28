@@ -263,22 +263,36 @@ namespace Desktop_Fences
         /// </summary>
         private static void ApplySimpleMigrations()
         {
+            if (_fenceData == null) return;
             bool jsonModified = false;
 
-            foreach (dynamic fence in _fenceData.ToList())
+            for (int i = 0; i < _fenceData.Count; i++)
             {
                 try
                 {
+                    dynamic fence = _fenceData[i];
+                    bool isJObject = fence is JObject;
                     IDictionary<string, object> fenceDict = fence is IDictionary<string, object> dict ?
                         dict : ((JObject)fence).ToObject<IDictionary<string, object>>();
 
+                    bool fenceChanged = false;
+
                     // Add missing basic properties
                     if (AddMissingBasicProperties(fenceDict))
-                        jsonModified = true;
+                        fenceChanged = true;
 
                     // Validate and fix data types
                     if (ValidateDataTypes(fenceDict))
+                        fenceChanged = true;
+
+                    if (fenceChanged)
+                    {
+                        if (isJObject)
+                        {
+                            _fenceData[i] = JObject.FromObject(fenceDict);
+                        }
                         jsonModified = true;
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -357,27 +371,28 @@ namespace Desktop_Fences
         private static bool ValidateDataTypes(IDictionary<string, object> fenceDict)
         {
             bool modified = false;
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
 
             // Ensure UnrolledHeight is a valid number
             if (fenceDict.ContainsKey("UnrolledHeight"))
             {
-                if (!double.TryParse(fenceDict["UnrolledHeight"]?.ToString(), out double unrolledHeight) || unrolledHeight <= 0)
+                if (!double.TryParse(fenceDict["UnrolledHeight"]?.ToString(), System.Globalization.NumberStyles.Any, inv, out double unrolledHeight) || unrolledHeight <= 0)
                 {
-                    double defaultHeight = fenceDict.ContainsKey("Height") ?
-                        Convert.ToDouble(fenceDict["Height"]) : 130;
-                    fenceDict["UnrolledHeight"] = defaultHeight.ToString();
+                    double defaultHeight = fenceDict.ContainsKey("Height") &&
+                        double.TryParse(fenceDict["Height"]?.ToString(), System.Globalization.NumberStyles.Any, inv, out double h) && h > 0 ? h : 130;
+                    fenceDict["UnrolledHeight"] = defaultHeight.ToString(inv);
                     modified = true;
                 }
             }
 
             // Ensure Width and Height are valid
-            if (!double.TryParse(fenceDict["Width"]?.ToString(), out double width) || width <= 0)
+            if (!fenceDict.ContainsKey("Width") || !double.TryParse(fenceDict["Width"]?.ToString(), System.Globalization.NumberStyles.Any, inv, out double width) || width <= 0)
             {
                 fenceDict["Width"] = 230;
                 modified = true;
             }
 
-            if (!double.TryParse(fenceDict["Height"]?.ToString(), out double height) || height <= 0)
+            if (!fenceDict.ContainsKey("Height") || !double.TryParse(fenceDict["Height"]?.ToString(), System.Globalization.NumberStyles.Any, inv, out double height) || height <= 0)
             {
                 fenceDict["Height"] = 130;
                 modified = true;

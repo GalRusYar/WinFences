@@ -276,29 +276,39 @@ namespace Desktop_Fences
             try
             {
                 if (string.Equals(oldName, _currentProfileName, StringComparison.OrdinalIgnoreCase)) return false;
+                if (string.Equals(oldName, newName, StringComparison.Ordinal)) return false;
 
                 var invalid = Path.GetInvalidFileNameChars();
-                if (newName.Any(c => invalid.Contains(c))) return false;
+                if (string.IsNullOrWhiteSpace(newName) || newName.Any(c => invalid.Contains(c))) return false;
 
                 string oldDir = Path.Combine(_profilesRootDir, oldName);
                 string newDir = Path.Combine(_profilesRootDir, newName);
 
                 if (!Directory.Exists(oldDir)) return false;
-                if (Directory.Exists(newDir)) return false;
 
-                Directory.Move(oldDir, newDir);
+                bool isCaseOnlyRename = string.Equals(oldName, newName, StringComparison.OrdinalIgnoreCase);
+                if (!isCaseOnlyRename && Directory.Exists(newDir)) return false;
+
+                if (isCaseOnlyRename)
+                {
+                    string tempDir = Path.Combine(_profilesRootDir, $"{oldName}_rename_tmp_{Guid.NewGuid():N}");
+                    Directory.Move(oldDir, tempDir);
+                    Directory.Move(tempDir, newDir);
+                }
+                else
+                {
+                    Directory.Move(oldDir, newDir);
+                }
 
                 var pInfo = _profileCache.FirstOrDefault(p => p.Name.Equals(oldName, StringComparison.OrdinalIgnoreCase));
                 if (pInfo != null) pInfo.Name = newName;
 
                 // Update Rules
-                bool rulesChanged = false;
                 foreach (var rule in _automationRules)
                 {
                     if (string.Equals(rule.TargetProfile, oldName, StringComparison.OrdinalIgnoreCase))
                     {
                         rule.TargetProfile = newName;
-                        rulesChanged = true;
                     }
                 }
 
@@ -407,12 +417,18 @@ namespace Desktop_Fences
             }
             // ----------------------------------------
 
+            // Restore any desktop shortcuts stashed by the previous profile before switching
+            FenceManager.RestoreStashedDesktopShortcuts();
+
             _currentProfileName = profileName;
             SaveConfigInternal();
 
             System.IO.Directory.SetCurrentDirectory(CurrentProfileDir);
+            BackupManager.ResetProfileState();
             FenceDataManager.Initialize();
             SettingsManager.LoadSettings();
+            AutoOrganizeManager.ReloadForProfile();
+            BackupManager.InitializeAutoBackup();
 
             // --- CRITICAL FIX: CLEAR BEFORE RELOAD ---
             // 1. Clear the old profile's hidden fences FIRST

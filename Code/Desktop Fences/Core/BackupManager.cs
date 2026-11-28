@@ -41,6 +41,18 @@ namespace Desktop_Fences
 
         // Gets the path to the last deleted fence backup folder
         public static string LastDeletedFolderPath => _lastDeletedFolderPath;
+
+        public static void ResetProfileState()
+        {
+            _isRestoreAvailable = false;
+            _lastDeletedFence = null;
+            _lastDeletedFolderPath = null;
+            if (_autoBackupTimer != null)
+            {
+                _autoBackupTimer.Stop();
+                _autoBackupTimer = null;
+            }
+        }
         #endregion
 
         #region Public UI Helpers (NEW)
@@ -106,7 +118,7 @@ namespace Desktop_Fences
                 // Restore shortcuts if they exist
                 if (Directory.Exists(_lastDeletedFolderPath))
                 {
-                    var shortcutFiles = Directory.GetFiles(_lastDeletedFolderPath, "*.lnk");
+                    var shortcutFiles = Directory.GetFiles(_lastDeletedFolderPath, "*.*");
 
                     // FIX: Use Profile Path for Shortcuts
                     string shortcutsDir = ProfileManager.GetProfileFilePath("Shortcuts");
@@ -131,7 +143,7 @@ namespace Desktop_Fences
                 FenceDataManager.SaveFenceData();
 
                 // Create the fence UI
-                FenceManager.CreateFence(_lastDeletedFence, new TargetChecker(1000));
+                FenceManager.CreateFence(_lastDeletedFence, FenceManager.CurrentTargetChecker);
 
                 // Clear backup state
                 _lastDeletedFence = null;
@@ -367,7 +379,7 @@ namespace Desktop_Fences
                     // Add and Create
                     var fenceData = FenceManager.GetFenceData();
                     fenceData.Add(importedFence);
-                    FenceManager.CreateFence(importedFence, new TargetChecker(1000));
+                    FenceManager.CreateFence(importedFence, FenceManager.CurrentTargetChecker);
                     FenceDataManager.SaveFenceData();
 
                     MessageBoxesManager.ShowOKOnlyMessageBoxForm("Fence imported successfully!", "Import Complete");
@@ -548,6 +560,7 @@ namespace Desktop_Fences
                 return;
             }
 
+            _autoBackupTimer?.Stop();
             _autoBackupTimer = new System.Windows.Threading.DispatcherTimer
             {
                 Interval = TimeSpan.FromMinutes(5)
@@ -654,7 +667,7 @@ namespace Desktop_Fences
                 string backupFencesPath = Path.Combine(backupFolder, "fences.json");
                 string backupShortcutsPath = Path.Combine(backupFolder, "Shortcuts");
 
-                if (!File.Exists(backupFencesPath) || !Directory.Exists(backupShortcutsPath))
+                if (!File.Exists(backupFencesPath))
                 {
                     string errorMsg = "Invalid backup folder - missing required files.";
                     MessageBoxesManager.ShowOKOnlyMessageBoxForm(errorMsg, "Restore Error");
@@ -702,7 +715,10 @@ namespace Desktop_Fences
                     Directory.Delete(currentShortcutsPath, true);
                 }
                 Directory.CreateDirectory(currentShortcutsPath);
-                BackupManager.CopyDirectory(backupShortcutsPath, currentShortcutsPath);
+                if (Directory.Exists(backupShortcutsPath))
+                {
+                    BackupManager.CopyDirectory(backupShortcutsPath, currentShortcutsPath);
+                }
 
                 LogManager.Log(LogManager.LogLevel.Info, LogManager.LogCategory.ImportExport, "Files restored successfully.");
 
@@ -723,6 +739,8 @@ namespace Desktop_Fences
                         WindowStyle = ProcessWindowStyle.Hidden,
                         CreateNoWindow = true
                     });
+
+                    FenceManager.RestoreStashedDesktopShortcuts();
 
                     // FIX: Instantly terminate the process to prevent background threads from 
                     // throwing NullReferenceExceptions during a graceful WPF teardown.

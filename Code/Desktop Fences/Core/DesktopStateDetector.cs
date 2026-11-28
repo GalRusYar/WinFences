@@ -12,7 +12,7 @@ namespace Desktop_Fences
     {
         #region Win32 API - DWM Cloaking Detection
         [DllImport("dwmapi.dll")]
-        private static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out bool pvAttribute, int cbAttribute);
+        private static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out uint pvAttribute, int cbAttribute);
 
         [DllImport("user32.dll")]
         private static extern bool EnumWindows(EnumWindowsProc enumProc, IntPtr lParam);
@@ -133,9 +133,9 @@ namespace Desktop_Fences
         {
             try
             {
-                bool cloaked;
-                int result = DwmGetWindowAttribute(hWnd, DWMWA_CLOAKED, out cloaked, sizeof(bool));
-                return result == 0 && cloaked;
+                uint cloaked;
+                int result = DwmGetWindowAttribute(hWnd, DWMWA_CLOAKED, out cloaked, sizeof(uint));
+                return result == 0 && cloaked != 0;
             }
             catch
             {

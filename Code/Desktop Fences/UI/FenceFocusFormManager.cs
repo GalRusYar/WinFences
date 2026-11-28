@@ -20,9 +20,45 @@ namespace Desktop_Fences
         private const uint SWP_NOACTIVATE = 0x0010;
         // ----------------------------------------
 
+        private static FenceFocusFormManager _activeInstance;
+
         private TextBox searchBox;
         private ListBox fenceListBox;
         private List<FenceItem> allFences;
+
+        public static void ShowOrActivate()
+        {
+            if (_activeInstance != null)
+            {
+                try
+                {
+                    if (_activeInstance.WindowState == WindowState.Minimized)
+                        _activeInstance.WindowState = WindowState.Normal;
+                    _activeInstance.Activate();
+                    _activeInstance.Focus();
+                    return;
+                }
+                catch
+                {
+                    _activeInstance = null;
+                }
+            }
+
+            var dlg = new FenceFocusFormManager();
+            _activeInstance = dlg;
+            dlg.Closed += (s, e) =>
+            {
+                if (_activeInstance == dlg) _activeInstance = null;
+            };
+            try
+            {
+                dlg.ShowDialog();
+            }
+            finally
+            {
+                if (_activeInstance == dlg) _activeInstance = null;
+            }
+        }
 
         // Helper class to store fence data
 
@@ -47,15 +83,15 @@ namespace Desktop_Fences
             Height = 550;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             ResizeMode = ResizeMode.NoResize;
-            Background = new SolidColorBrush(Color.FromRgb(248, 249, 250));
+            Background = Brushes.Transparent;
             WindowStyle = WindowStyle.None;
-            AllowsTransparency = false;
+            AllowsTransparency = true;
             Topmost = true; // Ensure the selector itself opens on top
 
             Grid mainContainer = new Grid
             {
-                Background = new SolidColorBrush(Color.FromRgb(248, 249, 250)),
-                Margin = new Thickness(8)
+                Background = Brushes.Transparent,
+                Margin = new Thickness(0)
             };
 
             Border mainBorder = new Border
@@ -78,7 +114,7 @@ namespace Desktop_Fences
             mainBorder.Child = rootGrid;
             mainContainer.Children.Add(mainBorder);
             Content = mainContainer;
-            Win11ThemeManager.ApplyDialogGlass(this);
+            Win11ThemeManager.ApplyDialogGlass(this, mainBorder);
 
             this.KeyDown += Window_KeyDown;
         }
@@ -351,6 +387,17 @@ namespace Desktop_Fences
                         {
                             FenceManager.WakeUpFences();
                             await System.Threading.Tasks.Task.Delay(50);
+                        }
+
+                        // 2b. Unhide if the target fence was explicitly hidden
+                        if (targetWin.Visibility != Visibility.Visible)
+                        {
+                            TrayManager.ShowHiddenFence(targetWin.Title);
+                            if (targetWin.Visibility != Visibility.Visible)
+                            {
+                                targetWin.Visibility = Visibility.Visible;
+                                targetWin.Show();
+                            }
                         }
 
                         // 3. Grab the target window

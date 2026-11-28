@@ -242,7 +242,7 @@ namespace Desktop_Fences
 
         private static void ApplyJsonToProperties(dynamic data)
         {
-            try { EnableAutoBackup = data.EnableAutoBackup ?? false; } catch { EnableAutoBackup = false; }
+            try { EnableAutoBackup = data.EnableAutoBackup ?? true; } catch { EnableAutoBackup = true; }
             try { LastAutoBackupDate = data.LastAutoBackupDate ?? DateTime.MinValue; } catch { LastAutoBackupDate = DateTime.MinValue; }
             try { IsSnapEnabled = data.IsSnapEnabled ?? true; } catch { IsSnapEnabled = true; }
             try { ShowBackgroundImageOnPortalFences = data.ShowBackgroundImageOnPortalFences ?? true; } catch { ShowBackgroundImageOnPortalFences = true; }

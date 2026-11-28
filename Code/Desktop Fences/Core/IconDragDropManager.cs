@@ -42,7 +42,6 @@ namespace Desktop_Fences
         private static WrapPanel _sourceWrapPanel = null;
         private static Window _dragPreviewWindow = null;
         private static System.Windows.Point _lastDropIndicatorPosition = new System.Windows.Point(-1, -1);
-        private static int _lastDropIndicatorIndex = -1;
         #endregion
 
         #region Public Properties

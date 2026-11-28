@@ -38,17 +38,20 @@ namespace Desktop_Fences
                     dict : ((JObject)icon).ToObject<IDictionary<string, object>>();
 
                 string filePath = iconDict.ContainsKey("Filename") ? (string)iconDict["Filename"] : "Unknown";
+                string resolvedFilePath = !string.IsNullOrEmpty(filePath) && !Path.IsPathRooted(filePath)
+                    ? ProfileManager.GetProfileFilePath(filePath)
+                    : filePath;
                 string displayName = iconDict.ContainsKey("DisplayName") ? (string)iconDict["DisplayName"] :
                     System.IO.Path.GetFileNameWithoutExtension(filePath);
 
                 LogManager.Log(LogManager.LogLevel.Debug, LogManager.LogCategory.FenceUpdate,
-                    $"Sending to desktop: {displayName} from {filePath}");
+                    $"Sending to desktop: {displayName} from {resolvedFilePath}");
 
                 // Verify source shortcut exists
-                if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath))
+                if (string.IsNullOrEmpty(resolvedFilePath) || !File.Exists(resolvedFilePath))
                 {
                     LogManager.Log(LogManager.LogLevel.Warn, LogManager.LogCategory.FenceUpdate,
-                        $"Source file not found or invalid: {filePath}");
+                        $"Source file not found or invalid: {resolvedFilePath}");
                     return;
                 }
 
@@ -80,7 +83,7 @@ namespace Desktop_Fences
                 }
 
                 // Copy shortcut to desktop - BackupManager file copy pattern
-                File.Copy(filePath, desktopFilePath, true);
+                File.Copy(resolvedFilePath, desktopFilePath, true);
                 LogManager.Log(LogManager.LogLevel.Debug, LogManager.LogCategory.FenceUpdate,
                     $"Successfully copied shortcut to desktop: {newFileName}");
 
@@ -130,15 +133,17 @@ namespace Desktop_Fences
                     dict : ((JObject)icon).ToObject<IDictionary<string, object>>();
 
                 string filePath = iconDict.ContainsKey("Filename") ? (string)iconDict["Filename"] : "Unknown";
+                string resolvedSourcePath = !string.IsNullOrEmpty(filePath) && !Path.IsPathRooted(filePath)
+                    ? ProfileManager.GetProfileFilePath(filePath)
+                    : filePath;
                 string displayName = iconDict.ContainsKey("DisplayName") ? (string)iconDict["DisplayName"] :
                     System.IO.Path.GetFileNameWithoutExtension(filePath);
 
                 LogManager.Log(LogManager.LogLevel.Debug, LogManager.LogCategory.FenceUpdate,
-                    $"Copying item: {displayName} from {filePath}");
+                    $"Copying item: {displayName} from {resolvedSourcePath}");
 
-                // Set up copy folder path - similar to BackupManager._lastDeletedFolderPath pattern
-                string exeDir = Path.GetDirectoryName(Assembly.GetEntryAssembly().Location);
-                _copiedItemFolderPath = Path.Combine(exeDir, "CopiedItem");
+                // Set up copy folder path in active profile
+                _copiedItemFolderPath = ProfileManager.GetProfileFilePath("CopiedItem");
 
                 // Ensure the copy folder exists - BackupManager pattern
                 if (!Directory.Exists(_copiedItemFolderPath))
@@ -157,19 +162,19 @@ namespace Desktop_Fences
                     "Cleared previous copied item files");
 
                 // Copy the shortcut file if it exists - BackupManager file copy pattern
-                if (!string.IsNullOrEmpty(filePath) && File.Exists(filePath))
+                if (!string.IsNullOrEmpty(resolvedSourcePath) && File.Exists(resolvedSourcePath))
                 {
-                    string sourceFileName = Path.GetFileName(filePath);
+                    string sourceFileName = Path.GetFileName(resolvedSourcePath);
                     string destPath = Path.Combine(_copiedItemFolderPath, sourceFileName);
 
-                    File.Copy(filePath, destPath, true);
+                    File.Copy(resolvedSourcePath, destPath, true);
                     LogManager.Log(LogManager.LogLevel.Debug, LogManager.LogCategory.FenceUpdate,
                         $"Copied shortcut file: {sourceFileName}");
                 }
                 else
                 {
                     LogManager.Log(LogManager.LogLevel.Warn, LogManager.LogCategory.FenceUpdate,
-                        $"Source file not found or invalid: {filePath}");
+                        $"Source file not found or invalid: {resolvedSourcePath}");
                 }
 
                 // Store item data - BackupManager JSON serialization pattern
@@ -241,9 +246,8 @@ namespace Desktop_Fences
                 string displayName = pastedItem["DisplayName"]?.ToString() ??
                     Path.GetFileNameWithoutExtension(originalFileName);
 
-                // Generate unique filename for the new shortcut
-                string exeDir = Path.GetDirectoryName(Assembly.GetEntryAssembly().Location);
-                string shortcutsDir = Path.Combine(exeDir, "Shortcuts");
+                // Generate unique filename for the new shortcut in active profile
+                string shortcutsDir = ProfileManager.GetProfileFilePath("Shortcuts");
 
                 if (!Directory.Exists(shortcutsDir))
                 {
@@ -369,8 +373,7 @@ namespace Desktop_Fences
         {
             try
             {
-                string exeDir = Path.GetDirectoryName(Assembly.GetEntryAssembly().Location);
-                _copiedItemFolderPath = Path.Combine(exeDir, "CopiedItem");
+                _copiedItemFolderPath = ProfileManager.GetProfileFilePath("CopiedItem");
 
                 if (Directory.Exists(_copiedItemFolderPath))
                 {
@@ -420,8 +423,7 @@ namespace Desktop_Fences
                 }
 
                 // Verify files still exist - BackupManager validation pattern
-                string exeDir = Path.GetDirectoryName(Assembly.GetEntryAssembly().Location);
-                string copiedItemPath = Path.Combine(exeDir, "CopiedItem");
+                string copiedItemPath = ProfileManager.GetProfileFilePath("CopiedItem");
                 string jsonPath = Path.Combine(copiedItemPath, "CopiedItem.json");
 
                 bool folderExists = Directory.Exists(copiedItemPath);

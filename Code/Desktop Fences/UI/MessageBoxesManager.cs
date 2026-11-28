@@ -305,7 +305,7 @@ namespace Desktop_Fences
             // 2. Branding Subtitle
             var brandBlock = new TextBlock
             {
-                Text = "Desktop Fences +",
+                Text = "WinFences",
                 Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#99FFFFFF")), // Dimmed White
                 FontFamily = new FontFamily("Segoe UI"),
                 FontSize = 9,
@@ -557,7 +557,7 @@ namespace Desktop_Fences
             {
                 try
                 {
-                    if (SettingsManager.IsLogEnabled)
+                    if (SettingsManager.EnableSounds)
                     {
                         System.Media.SystemSounds.Asterisk.Play();
                     }
@@ -1327,20 +1327,30 @@ namespace Desktop_Fences
 
             try
             {
-                using (Stream soundStream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Desktop_Fences.Resources.ui-8-warning-sound-effect-336254.wav"))
+                System.Threading.Tasks.Task.Run(() =>
                 {
-                    if (soundStream != null)
+                    try
                     {
-                        using (SoundPlayer player = new SoundPlayer(soundStream))
+                        using (Stream soundStream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Desktop_Fences.Resources.ui-8-warning-sound-effect-336254.wav"))
                         {
-                            player.Play();
+                            if (soundStream != null)
+                            {
+                                using (SoundPlayer player = new SoundPlayer(soundStream))
+                                {
+                                    player.PlaySync();
+                                }
+                            }
+                            else
+                            {
+                                LogManager.Log(LogManager.LogLevel.Warn, LogManager.LogCategory.UI, "Sound resource not found.");
+                            }
                         }
                     }
-                    else
+                    catch (Exception innerEx)
                     {
-                        LogManager.Log(LogManager.LogLevel.Warn, LogManager.LogCategory.UI, "Sound resource 'ding.wav' not found.");
+                        LogManager.Log(LogManager.LogLevel.Error, LogManager.LogCategory.UI, $"Error playing sound: {innerEx.Message}");
                     }
-                }
+                });
             }
             catch (Exception ex)
             {

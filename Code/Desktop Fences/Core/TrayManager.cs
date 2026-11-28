@@ -36,8 +36,6 @@ namespace Desktop_Fences
 
         private ToolStripMenuItem _profilesMenuItem;
         public static TrayManager Instance { get; private set; } // Singleton instance
-
-        private bool _areFencesTempHidden = false;
     
         private List<NonActivatingWindow> _tempHiddenFences = new List<NonActivatingWindow>();
 
@@ -46,6 +44,9 @@ namespace Desktop_Fences
         private const int WM_NCLBUTTONDOWN = 0xA1;
 
         private const int HT_CAPTION = 0x2;
+
+        [DllImport("user32.dll")]
+        private static extern bool DestroyIcon(IntPtr handle);
 
         private ToolStripMenuItem _automationMenuItem; //
         private ToolStripMenuItem _autoOrganizeMenuItem; // NEW
@@ -166,7 +167,7 @@ namespace Desktop_Fences
             {
                 Icon = Icon.ExtractAssociatedIcon(exePath),
                 Visible = true,
-                Text = $"Desktop Fences ({ProfileManager.CurrentProfileName})"
+                Text = $"WinFences ({ProfileManager.CurrentProfileName})"
             };
 
             _trayIcon.DoubleClick += OnTrayIconDoubleClick;
@@ -244,8 +245,7 @@ namespace Desktop_Fences
             {
                 System.Windows.Application.Current?.Dispatcher.BeginInvoke(new Action(() =>
                 {
-                    FenceFocusFormManager focusManager = new FenceFocusFormManager();
-                    focusManager.ShowDialog();
+                    FenceFocusFormManager.ShowOrActivate();
                 }));
             });
 
@@ -501,7 +501,7 @@ namespace Desktop_Fences
                         ProfileManager.SwitchToProfile(profile.Name);
                         // Update the 'Home' profile so automation reverts to this manual choice later
                         ProfileManager.SetManualBaseProfile(profile.Name);
-                        _trayIcon.Text = $"Desktop Fences ({profile.Name})";
+                        _trayIcon.Text = $"WinFences ({profile.Name})";
                         UpdateProfilesMenu();
                     };
                 }
@@ -655,7 +655,14 @@ namespace Desktop_Fences
         public void Dispose()
         {
             if (_disposed) return;
-            _trayIcon?.Dispose();
+            if (_trayIcon != null)
+            {
+                _trayIcon.Visible = false;
+                var icon = _trayIcon.Icon;
+                _trayIcon.Icon = null;
+                icon?.Dispose();
+                _trayIcon.Dispose();
+            }
             _disposed = true;
         }
 
@@ -663,46 +670,71 @@ namespace Desktop_Fences
         {
             string exePath = Process.GetCurrentProcess().MainModule.FileName;
             using (var baseIcon = Icon.ExtractAssociatedIcon(exePath))
-
-            using (var bitmap = baseIcon.ToBitmap())
-            using (var graphics = Graphics.FromImage(bitmap))
             {
-                int circleDiameter = 24;
-                int circleX = -4;
-                int circleY = -1;
+                if (baseIcon == null) return null;
 
-                var circleBrush = new SolidBrush(Color.FromArgb(230, 255, 153, 53));
-                graphics.FillEllipse(circleBrush, circleX, circleY, circleDiameter, circleDiameter);
+                using (var bitmap = baseIcon.ToBitmap())
+                using (var graphics = Graphics.FromImage(bitmap))
+                using (var circleBrush = new SolidBrush(Color.FromArgb(230, 255, 153, 53)))
+                using (var font = new Font("Calibri", 26, System.Drawing.FontStyle.Bold, GraphicsUnit.Pixel))
+                using (var textBrush = new SolidBrush(Color.Navy))
+                {
+                    int circleDiameter = 24;
+                    int circleX = -4;
+                    int circleY = -1;
 
-                var font = new Font("Calibri", 26, System.Drawing.FontStyle.Bold, GraphicsUnit.Pixel);
-                var textBrush = new SolidBrush(Color.Navy);
+                    graphics.FillEllipse(circleBrush, circleX, circleY, circleDiameter, circleDiameter);
 
-                string text = count.ToString();
-                var textSize = graphics.MeasureString(text, font);
-                float textX = circleX + (circleDiameter - textSize.Width) / 2;
-                float textY = circleY + (circleDiameter - textSize.Height) / 2;
+                    string text = count.ToString();
+                    var textSize = graphics.MeasureString(text, font);
+                    float textX = circleX + (circleDiameter - textSize.Width) / 2;
+                    float textY = circleY + (circleDiameter - textSize.Height) / 2;
 
-                graphics.DrawString(text, font, textBrush, textX, textY);
+                    graphics.DrawString(text, font, textBrush, textX, textY);
 
-                return Icon.FromHandle(bitmap.GetHicon());
+                    IntPtr hIcon = bitmap.GetHicon();
+                    try
+                    {
+                        using (var temp = Icon.FromHandle(hIcon))
+                        {
+                            return (Icon)temp.Clone();
+                        }
+                    }
+                    finally
+                    {
+                        DestroyIcon(hIcon);
+                    }
+                }
             }
         }
 
         public void UpdateTrayIcon()
         {
+            if (_trayIcon == null) return;
+
             if (Showintray == true)
             {
-                // FIX: Update the tooltip text to match the current profile
-                _trayIcon.Text = $"Desktop Fences ({ProfileManager.CurrentProfileName})";
+                _trayIcon.Text = $"WinFences ({ProfileManager.CurrentProfileName})";
 
+                Icon oldIcon = _trayIcon.Icon;
+                Icon newIcon;
                 if (HiddenFences.Count > 0)
                 {
-                    _trayIcon.Icon = GenerateIconWithNumber(HiddenFences.Count + _tempHiddenFences.Count);
+                    newIcon = GenerateIconWithNumber(HiddenFences.Count + _tempHiddenFences.Count);
                 }
                 else
                 {
                     string exePath = Process.GetCurrentProcess().MainModule.FileName;
-                    _trayIcon.Icon = Icon.ExtractAssociatedIcon(exePath);
+                    newIcon = Icon.ExtractAssociatedIcon(exePath);
+                }
+
+                if (newIcon != null)
+                {
+                    _trayIcon.Icon = newIcon;
+                    if (oldIcon != null && !ReferenceEquals(oldIcon, newIcon))
+                    {
+                        oldIcon.Dispose();
+                    }
                 }
                 _trayIcon.Visible = true;
             }
@@ -721,7 +753,6 @@ namespace Desktop_Fences
         {
             HiddenFences.Clear();
             _tempHiddenFences.Clear();
-            _areFencesTempHidden = false;
             UpdateHiddenFencesMenu();
             UpdateTrayIcon();
         }

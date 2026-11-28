@@ -244,7 +244,7 @@ namespace Desktop_Fences
             {
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-                Background = Brushes.White,
+                Background = Brushes.Transparent,
                 Padding = new Thickness(16)
             };
             Grid.SetRow(scrollViewer, 1);
@@ -454,20 +454,26 @@ namespace Desktop_Fences
         {
             try
             {
-                // Get current cursor position (same logic as customize form)
                 var cursorPosition = System.Windows.Forms.Cursor.Position;
+                var mouseScreen = System.Windows.Forms.Screen.FromPoint(cursorPosition);
+                double dpiScale = Utility.GetMonitorDpiScale(cursorPosition);
+                Point dipCursor = Utility.PhysicalToDip(cursorPosition);
 
-                // Convert to WPF coordinates and center form around cursor
-                this.Left = cursorPosition.X - (this.Width / 2);
-                this.Top = cursorPosition.Y - (this.Height / 2);
+                double sLeft = mouseScreen.WorkingArea.Left / dpiScale;
+                double sTop = mouseScreen.WorkingArea.Top / dpiScale;
+                double sRight = mouseScreen.WorkingArea.Right / dpiScale;
+                double sBottom = mouseScreen.WorkingArea.Bottom / dpiScale;
 
-                // Ensure form stays on screen
-                if (this.Left < 0) this.Left = 0;
-                if (this.Top < 0) this.Top = 0;
-                if (this.Left + this.Width > SystemParameters.PrimaryScreenWidth)
-                    this.Left = SystemParameters.PrimaryScreenWidth - this.Width;
-                if (this.Top + this.Height > SystemParameters.PrimaryScreenHeight)
-                    this.Top = SystemParameters.PrimaryScreenHeight - this.Height;
+                double left = dipCursor.X - (this.Width / 2);
+                double top = dipCursor.Y - (this.Height / 2);
+
+                if (left < sLeft) left = sLeft;
+                if (top < sTop) top = sTop;
+                if (left + this.Width > sRight) left = Math.Max(sLeft, sRight - this.Width);
+                if (top + this.Height > sBottom) top = Math.Max(sTop, sBottom - this.Height);
+
+                this.Left = left;
+                this.Top = top;
 
                 LogManager.Log(LogManager.LogLevel.Debug, LogManager.LogCategory.UI,
                     $"Positioned TextFormatForm at ({this.Left}, {this.Top})");

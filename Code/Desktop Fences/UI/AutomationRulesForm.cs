@@ -396,10 +396,8 @@ namespace Desktop_Fences
 
             overlay.Content = overlayGrid;
 
-            bool picked = false;
             overlay.PreviewMouseDown += (s, e) =>
             {
-                picked = true;
                 try
                 {
                     System.Drawing.Point p = System.Windows.Forms.Cursor.Position;
@@ -514,19 +512,13 @@ namespace Desktop_Fences
             {
                 var mousePosition = System.Windows.Forms.Cursor.Position;
                 var mouseScreen = System.Windows.Forms.Screen.FromPoint(mousePosition);
-                double dpiScale = GetFormDpiScaleFactor();
+                double dpiScale = Utility.GetMonitorDpiScale(mousePosition);
                 double centerX = (mouseScreen.Bounds.Left / dpiScale) + ((mouseScreen.Bounds.Width / dpiScale) - this.Width) / 2;
                 double centerY = (mouseScreen.Bounds.Top / dpiScale) + ((mouseScreen.Bounds.Height / dpiScale) - this.Height) / 2;
                 this.Left = centerX;
                 this.Top = centerY;
             }
             catch { this.WindowStartupLocation = WindowStartupLocation.CenterScreen; }
-        }
-
-        private double GetFormDpiScaleFactor()
-        {
-            try { using (var graphics = System.Drawing.Graphics.FromHwnd(IntPtr.Zero)) return graphics.DpiX / 96.0; }
-            catch { return 1.0; }
         }
     }
 }

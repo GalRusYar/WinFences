@@ -221,6 +221,13 @@ namespace Desktop_Fences
                     // ============================================================
                     // 2. Windows + D Detection
                     // ============================================================
+                    bool isWinPhysicallyDown = (GetAsyncKeyState(VK_LWIN) & 0x8000) != 0 || (GetAsyncKeyState(VK_RWIN) & 0x8000) != 0;
+                    if (!isWinPhysicallyDown)
+                    {
+                        _isWindowsKeyPressed = false;
+                        _winDDetected = false;
+                    }
+
                     if (vkCode == VK_LWIN || vkCode == VK_RWIN)
                     {
                         if (isKeyDown) _isWindowsKeyPressed = true;
@@ -229,10 +236,10 @@ namespace Desktop_Fences
                     if (vkCode == VK_D)
                     {
                         if (isKeyDown) _isDKeyPressed = true;
-                        else if (isKeyUp) _isDKeyPressed = false;
+                        else if (isKeyUp) { _isDKeyPressed = false; _winDDetected = false; }
                     }
 
-                    if (_isWindowsKeyPressed && _isDKeyPressed && !_winDDetected)
+                    if ((_isWindowsKeyPressed || isWinPhysicallyDown) && _isDKeyPressed && !_winDDetected)
                     {
                         _winDDetected = true;
                         System.Windows.Application.Current?.Dispatcher.BeginInvoke(new Action(() =>
@@ -242,20 +249,21 @@ namespace Desktop_Fences
                     }
 
                     // ============================================================
-                    // 3. SpotSearch (Ctrl + `)
+                    // 3. SpotSearch
                     // ============================================================
                     if (SettingsManager.EnableSpotSearchHotkey)
                     {
                         int triggerKey = SettingsManager.SpotSearchKey;
                         if (vkCode == triggerKey)
                         {
-                            string mod = SettingsManager.SpotSearchModifier?.ToLower();
-                            bool isModPressed = false;
-
-                            if (mod == "control") isModPressed = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
-                            else if (mod == "alt") isModPressed = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
-                            else if (mod == "shift") isModPressed = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
-                            else if (mod == "none") isModPressed = true;
+                            string mod = SettingsManager.SpotSearchModifier?.Trim() ?? "";
+                            bool isModPressed = (string.IsNullOrEmpty(mod) || mod.Equals("None", StringComparison.OrdinalIgnoreCase))
+                                ? ((GetAsyncKeyState(VK_CONTROL) & 0x8000) == 0 &&
+                                   (GetAsyncKeyState(VK_MENU) & 0x8000) == 0 &&
+                                   (GetAsyncKeyState(VK_SHIFT) & 0x8000) == 0 &&
+                                   (GetAsyncKeyState(VK_LWIN) & 0x8000) == 0 &&
+                                   (GetAsyncKeyState(VK_RWIN) & 0x8000) == 0)
+                                : CheckModifiersStrict(mod);
 
                             if (isKeyDown && isModPressed)
                             {
@@ -282,8 +290,7 @@ namespace Desktop_Fences
                         {
                             System.Windows.Application.Current?.Dispatcher.BeginInvoke(new Action(() =>
                             {
-                                FenceFocusFormManager focusManager = new FenceFocusFormManager();
-                                focusManager.ShowDialog();
+                                FenceFocusFormManager.ShowOrActivate();
                             }));
                             return (IntPtr)1; // Swallow the key so other apps don't process it
                         }

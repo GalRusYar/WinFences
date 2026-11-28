@@ -28,6 +28,7 @@ namespace Desktop_Fences
     public static class AutoOrganizeManager
     {
         private static FileSystemWatcher _watcher;
+        private static readonly object _rulesLock = new object();
         public static List<OrganizeRule> Rules = new List<OrganizeRule>(); // Expose to the UI
         private static string _rulesFilePath => ProfileManager.GetProfileFilePath("auto_organize.json");
         private static readonly string _desktopPath = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
@@ -38,14 +39,28 @@ namespace Desktop_Fences
             if (SettingsManager.EnableAutoOrganize) Start();
         }
 
+        public static void ReloadForProfile()
+        {
+            Stop();
+            LoadRules();
+            if (SettingsManager.EnableAutoOrganize) Start();
+        }
+
         public static void LoadRules()
         {
             try
             {
-                if (File.Exists(_rulesFilePath))
+                lock (_rulesLock)
                 {
-                    string json = File.ReadAllText(_rulesFilePath);
-                    Rules = JsonConvert.DeserializeObject<List<OrganizeRule>>(json) ?? new List<OrganizeRule>();
+                    if (File.Exists(_rulesFilePath))
+                    {
+                        string json = File.ReadAllText(_rulesFilePath);
+                        Rules = JsonConvert.DeserializeObject<List<OrganizeRule>>(json) ?? new List<OrganizeRule>();
+                    }
+                    else
+                    {
+                        Rules = new List<OrganizeRule>();
+                    }
                 }
             }
             catch (Exception ex)
@@ -58,7 +73,10 @@ namespace Desktop_Fences
         {
             try
             {
-                File.WriteAllText(_rulesFilePath, JsonConvert.SerializeObject(Rules, Formatting.Indented));
+                lock (_rulesLock)
+                {
+                    File.WriteAllText(_rulesFilePath, JsonConvert.SerializeObject(Rules, Formatting.Indented));
+                }
             }
             catch (Exception ex)
             {
@@ -138,7 +156,11 @@ namespace Desktop_Fences
             if (ext == ".lnk" || ext == ".url" || ext == ".crdownload" || ext == ".part" || ext == ".tmp") return;
 
             // Sort rules by priority (lower number = higher priority)
-            var activeRules = Rules.Where(r => r.IsEnabled).OrderBy(r => r.Priority).ToList();
+            List<OrganizeRule> activeRules;
+            lock (_rulesLock)
+            {
+                activeRules = Rules.Where(r => r.IsEnabled).OrderBy(r => r.Priority).ToList();
+            }
 
             foreach (var rule in activeRules)
             {
@@ -157,7 +179,13 @@ namespace Desktop_Fences
             {
                 string fileExt = Path.GetExtension(fileName).ToLower();
                 var allowedExts = rule.Extensions.Split(new[] { ';', ',', ' ' }, StringSplitOptions.RemoveEmptyEntries)
-                                                 .Select(e => e.Trim().Replace("*", "").ToLower());
+                    .Select(e =>
+                    {
+                        string ext = e.Trim().Replace("*", "").ToLowerInvariant();
+                        if (!string.IsNullOrEmpty(ext) && !ext.StartsWith(".")) ext = "." + ext;
+                        return ext;
+                    })
+                    .Where(ext => !string.IsNullOrEmpty(ext));
 
                 // If the file extension is NOT in the allowed list, reject it
                 if (!allowedExts.Contains(fileExt)) return false;
@@ -314,8 +342,8 @@ namespace Desktop_Fences
             {
                 FenceDataManager.FenceData.Add(newFence);
 
-                // 2. Pass a TargetChecker instance to the creation engine
-                FenceManager.CreateFence(newFence, new TargetChecker(1000));
+                // 2. Pass the shared TargetChecker instance to the creation engine
+                FenceManager.CreateFence(newFence, FenceManager.CurrentTargetChecker);
 
                 // 3. Save using the correct data manager method
                 FenceDataManager.SaveFenceData();

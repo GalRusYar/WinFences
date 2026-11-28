@@ -83,18 +83,23 @@ namespace Desktop_Fences
             {
                 try
                 {
-                    // Get absolute screen coordinates (works even if WPF hasn't captured mouse yet)
                     Win32Point w32Mouse = new Win32Point();
                     GetCursorPos(ref w32Mouse);
 
-                    // Convert to local Window coordinates
-                    // (Global Mouse X) - (Window Left) = Local X
-                    double relativeX = w32Mouse.X - this.Left;
-                    double relativeY = w32Mouse.Y - this.Top;
+                    Point localMouse;
+                    if (PresentationSource.FromVisual(this) != null)
+                    {
+                        localMouse = this.PointFromScreen(new Point(w32Mouse.X, w32Mouse.Y));
+                    }
+                    else
+                    {
+                        double scale = Utility.GetMonitorDpiScale(new System.Drawing.Point(w32Mouse.X, w32Mouse.Y));
+                        localMouse = new Point((w32Mouse.X / scale) - this.Left, (w32Mouse.Y / scale) - this.Top);
+                    }
 
                     // Position hint 20px down-right from cursor
-                    Canvas.SetLeft(_hintBox, relativeX + 20);
-                    Canvas.SetTop(_hintBox, relativeY + 20);
+                    Canvas.SetLeft(_hintBox, localMouse.X + 20);
+                    Canvas.SetTop(_hintBox, localMouse.Y + 20);
                 }
                 catch
                 {

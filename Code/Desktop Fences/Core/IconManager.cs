@@ -190,22 +190,6 @@ namespace Desktop_Fences
         {
             try
             {
-                // --- ULTIMATE SAFETY NET: Filename Fallback ---
-                // If the file is locked and we can't read the target, but the file is literally named "Spotify", force the icon.
-                string fileLower = Path.GetFileName(filePath).ToLower();
-                if (fileLower.Contains("spotify"))
-                {
-                    var spotIcon = CreateFrozenBitmap("pack://application:,,,/Resources/spotify-White.png");
-                    lock (iconCache) { iconCache[filePath] = spotIcon; }
-                    return spotIcon;
-                }
-                if (fileLower.Contains("steam") && isShortcut)
-                {
-                    var steamIcon = CreateFrozenBitmap("pack://application:,,,/Resources/steam-White.png");
-                    lock (iconCache) { iconCache[filePath] = steamIcon; }
-                    return steamIcon;
-                }
-
                 // Check cache first (Thread-safe)
                 lock (iconCache)
                 {
@@ -266,7 +250,11 @@ namespace Desktop_Fences
                 if (extractedIcon == null && Path.GetExtension(filePath)?.ToLower() == ".url")
                 {
                     extractedIcon = ExtractCustomIconFromUrl(filePath);
-                    if (extractedIcon == null) extractedIcon = FreezeIcon(Utility.GetShellIcon(filePath, false));
+                    if (extractedIcon == null)
+                    {
+                        var shIcon = Utility.GetShellIcon(filePath, false);
+                        if (shIcon != null) extractedIcon = FreezeIcon(shIcon);
+                    }
                 }
 
                 // ==========================================
@@ -290,6 +278,16 @@ namespace Desktop_Fences
                     {
                         extractedIcon = GetFileIcon(targetPath);
                     }
+                }
+
+                // Filename fallback ONLY if normal extraction failed
+                if (extractedIcon == null)
+                {
+                    string fileLower = Path.GetFileName(filePath).ToLowerInvariant();
+                    if (fileLower.Contains("spotify"))
+                        extractedIcon = CreateFrozenBitmap("pack://application:,,,/Resources/spotify-White.png");
+                    else if (fileLower.Contains("steam") && isShortcut)
+                        extractedIcon = CreateFrozenBitmap("pack://application:,,,/Resources/steam-White.png");
                 }
 
                 // Cache and return (Thread-safe)
@@ -521,7 +519,7 @@ namespace Desktop_Fences
                 if (!string.IsNullOrEmpty(shortcut.IconLocation))
                 {
                     string[] iconParts = shortcut.IconLocation.Split(',');
-                    string iconPath = iconParts[0];
+                    string iconPath = Environment.ExpandEnvironmentVariables(iconParts[0].Trim().Trim('"'));
                     int iconIndex = 0;
 
                     if (iconParts.Length == 2 && int.TryParse(iconParts[1], out int parsedIndex))
@@ -560,7 +558,11 @@ namespace Desktop_Fences
                 {
                     if (System.IO.File.Exists(targetPath))
                     {
-                        return System.Drawing.Icon.ExtractAssociatedIcon(targetPath).ToImageSource();
+                        using (var sysIcon = System.Drawing.Icon.ExtractAssociatedIcon(targetPath))
+                        {
+                            var img = sysIcon?.ToImageSource();
+                            if (img != null) return img;
+                        }
                     }
                     else if (Directory.Exists(targetPath))
                     {
@@ -662,7 +664,14 @@ namespace Desktop_Fences
             {
                 if (System.IO.File.Exists(filePath))
                 {
-                    return FreezeIcon(System.Drawing.Icon.ExtractAssociatedIcon(filePath).ToImageSource());
+                    using (var sysIcon = System.Drawing.Icon.ExtractAssociatedIcon(filePath))
+                    {
+                        var img = sysIcon?.ToImageSource();
+                        if (img != null) return FreezeIcon(img);
+                    }
+                    ImageSource sh = Utility.GetShellIcon(filePath, false);
+                    if (sh != null) return FreezeIcon(sh);
+                    return CreateFrozenBitmap("pack://application:,,,/Resources/file-WhiteX.png");
                 }
                 else
                 {
@@ -721,7 +730,10 @@ namespace Desktop_Fences
                     if (customIcon != null) return customIcon;
 
                     // Fallback to standard extraction if ExtractIconFromFile fails
-                    return System.Drawing.Icon.ExtractAssociatedIcon(iconFile).ToImageSource();
+                    using (var sysIcon = System.Drawing.Icon.ExtractAssociatedIcon(iconFile))
+                    {
+                        return sysIcon?.ToImageSource();
+                    }
                 }
             }
             catch (Exception ex)
@@ -1065,17 +1077,17 @@ namespace Desktop_Fences
         /// </summary>
         private static ImageSource UpdateUnicodeShortcutIcon(string filePath, bool isFolder)
         {
-            // --- ULTIMATE SAFETY NET: Protect Custom Icons from Unicode overwrite ---
-            string fileLower = Path.GetFileName(filePath).ToLower();
-            if (fileLower.Contains("spotify")) return CreateFrozenBitmap("pack://application:,,,/Resources/spotify-White.png");
-            if (fileLower.Contains("steam")) return CreateFrozenBitmap("pack://application:,,,/Resources/steam-White.png");
-
             try
             {
                 string iconTargetPath = GetShortcutTargetUnicodeSafe(filePath);
                 if (!string.IsNullOrEmpty(iconTargetPath) && System.IO.File.Exists(iconTargetPath))
                 {
-                    return System.Drawing.Icon.ExtractAssociatedIcon(iconTargetPath).ToImageSource();
+                    using (var sysIcon = System.Drawing.Icon.ExtractAssociatedIcon(iconTargetPath))
+                    {
+                        var img = sysIcon?.ToImageSource();
+                        if (img != null) return img;
+                    }
+                    return Utility.GetShellIcon(iconTargetPath, isFolder) ?? new BitmapImage(new Uri("pack://application:,,,/Resources/file-WhiteX.png"));
                 }
                 else
                 {
