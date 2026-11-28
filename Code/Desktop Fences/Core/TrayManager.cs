@@ -27,7 +27,7 @@ namespace Desktop_Fences
         public static bool IsStartWithWindows { get; private set; }
 
         private const string RUN_KEY_PATH = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
-        private const string APP_NAME = "Desktop Fences";
+        private const string APP_NAME = "WinFences";
 
 
         private static readonly List<HiddenFence> HiddenFences = new List<HiddenFence>();
