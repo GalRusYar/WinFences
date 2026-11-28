@@ -21,7 +21,9 @@ public class NonActivatingWindow : Window
         base.OnSourceInitialized(e);
         var hwndSource = (HwndSource)PresentationSource.FromVisual(this);
         hwndSource.AddHook(WndProc);
-        SetWindowLong(new WindowInteropHelper(this).Handle, GWL_EXSTYLE, GetWindowLong(new WindowInteropHelper(this).Handle, GWL_EXSTYLE) | WS_EX_NOACTIVATE);
+        IntPtr hwnd = new WindowInteropHelper(this).Handle;
+        long exStyle = GetWindowLongPtrSafe(hwnd, GWL_EXSTYLE).ToInt64();
+        SetWindowLongPtrSafe(hwnd, GWL_EXSTYLE, new IntPtr(exStyle | (uint)WS_EX_NOACTIVATE));
     }
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -33,7 +35,7 @@ public class NonActivatingWindow : Window
 
         if (msg == WM_SIZING)
         {
-            SnapSizingRect(hwnd, wParam.ToInt32(), lParam);
+            SnapSizingRect(hwnd, unchecked((int)wParam.ToInt64()), lParam);
             handled = true;
             return new IntPtr(1);
         }
@@ -58,7 +60,7 @@ public class NonActivatingWindow : Window
         // Block Aero Snap maximize/restore commands
         if (msg == WM_SYSCOMMAND)
         {
-            int command = wParam.ToInt32() & 0xFFF0;
+            int command = unchecked((int)wParam.ToInt64()) & 0xFFF0;
             if (command == SC_MAXIMIZE || command == SC_RESTORE)
             {
                 handled = true;
@@ -72,13 +74,15 @@ public class NonActivatingWindow : Window
     public void EnableFocusPrevention(bool enable)
     {
         _focusPreventionEnabled = enable;
+        IntPtr hwnd = new WindowInteropHelper(this).Handle;
+        long exStyle = GetWindowLongPtrSafe(hwnd, GWL_EXSTYLE).ToInt64();
         if (enable)
         {
-            SetWindowLong(new WindowInteropHelper(this).Handle, GWL_EXSTYLE, GetWindowLong(new WindowInteropHelper(this).Handle, GWL_EXSTYLE) | WS_EX_NOACTIVATE);
+            SetWindowLongPtrSafe(hwnd, GWL_EXSTYLE, new IntPtr(exStyle | (uint)WS_EX_NOACTIVATE));
         }
         else
         {
-            SetWindowLong(new WindowInteropHelper(this).Handle, GWL_EXSTYLE, GetWindowLong(new WindowInteropHelper(this).Handle, GWL_EXSTYLE) & ~WS_EX_NOACTIVATE);
+            SetWindowLongPtrSafe(hwnd, GWL_EXSTYLE, new IntPtr(exStyle & ~((long)(uint)WS_EX_NOACTIVATE)));
         }
     }
 
@@ -120,11 +124,23 @@ public class NonActivatingWindow : Window
         Marshal.StructureToPtr(rect, lParam, false);
     }
 
-    [DllImport("user32.dll")]
-    private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLong")]
+    private static extern IntPtr GetWindowLongPtr32(IntPtr hWnd, int nIndex);
 
-    [DllImport("user32.dll")]
-    private static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtr")]
+    private static extern IntPtr GetWindowLongPtr64(IntPtr hWnd, int nIndex);
+
+    private static IntPtr GetWindowLongPtrSafe(IntPtr hWnd, int nIndex) =>
+        IntPtr.Size == 8 ? GetWindowLongPtr64(hWnd, nIndex) : GetWindowLongPtr32(hWnd, nIndex);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLong")]
+    private static extern IntPtr SetWindowLongPtr32(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtr")]
+    private static extern IntPtr SetWindowLongPtr64(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+
+    private static IntPtr SetWindowLongPtrSafe(IntPtr hWnd, int nIndex, IntPtr dwNewLong) =>
+        IntPtr.Size == 8 ? SetWindowLongPtr64(hWnd, nIndex, dwNewLong) : SetWindowLongPtr32(hWnd, nIndex, dwNewLong);
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
