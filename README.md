@@ -1,7 +1,10 @@
 # WinFences
 
 Форк и глубокая переработка 
-[digitalsleuth/DesktopFences](https://github.com/digitalsleuth/DesktopFences) либо [kuskebabi/BirdyFences](https://github.com/kuskebabi/BirdyFences) от **GalRusYar**, адаптированная под стиль **Windows 11 (Fluent Design)**, с полной русской локализацией, очисткой от лишнего кода и удобной настройкой внешнего вида.(Сразу скажу, это первая версия, могут быть баги, и всякая смешнявка. Как только я узнаю о подобном, постараюсь исправить.)
+[digitalsleuth/DesktopFences](https://github.com/digitalsleuth/DesktopFences) либо [kuskebabi/BirdyFences](https://github.com/kuskebabi/BirdyFences) от **GalRusYar**, адаптированная под стиль **Windows 11 (Fluent Design)**, с полной русской локализацией, очисткой от лишнего кода и удобной настройкой внешнего вида.
+
+!!Чтото может не работать!!
+(Сразу скажу, это первая версия, могут быть баги, и всякая смешнявка. Как только я узнаю о подобном, постараюсь исправить.)
 
 ---
 
