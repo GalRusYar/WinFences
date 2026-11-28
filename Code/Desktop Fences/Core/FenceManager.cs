@@ -4927,9 +4927,8 @@ namespace Desktop_Fences
                     {
 
                     }
-                    // Save to JSON
-                 //   MessageBox.Show("Debug: SizeChanged handler called. Saving fence data.");
-                    FenceDataManager.SaveFenceData();
+                    // Save to JSON (debounced to avoid blocking UI/disk on every resize tick)
+                    FenceDataManager.ScheduleDebouncedSave();
                     var verifyFence = FenceDataManager.FenceData.FirstOrDefault(f => f.Id?.ToString() == fenceId);
                     double verifyHeight = Utility.TryParseDoubleInvariant(verifyFence?.Height, 0);
                     double verifyUnrolled = Utility.TryParseDoubleInvariant(verifyFence?.UnrolledHeight, 0);
@@ -6449,10 +6448,10 @@ namespace Desktop_Fences
                 var currentFence = FenceDataManager.FenceData.FirstOrDefault(f => f.Id?.ToString() == fenceId);
                 if (currentFence != null)
                 {
-                    // Update position and save immediately
+                    // Update position and schedule debounced save
                     currentFence.X = win.Left;
                     currentFence.Y = win.Top;
-                    FenceDataManager.SaveFenceData();
+                    FenceDataManager.ScheduleDebouncedSave();
                     LogManager.Log(LogManager.LogLevel.Debug, LogManager.LogCategory.FenceUpdate, $"Position updated for fence '{currentFence.Title}' to X={win.Left}, Y={win.Top}");
                 }
                 else

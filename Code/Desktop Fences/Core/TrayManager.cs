@@ -202,6 +202,7 @@ namespace Desktop_Fences
                 SettingsManager.EnableProfileAutomation = _automationMenuItem.Checked;
                 try { SettingsManager.SaveSettings(); } catch { }
                 if (SettingsManager.EnableProfileAutomation) AutomationManager.Start();
+                else AutomationManager.Stop();
             };
             trayMenu.Items.Add(_automationMenuItem);
 
