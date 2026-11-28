@@ -718,6 +718,7 @@ namespace Desktop_Fences
                 SettingsManager.SaveSettings(); // Force write to JSON immediately
                 TrayManager.Instance?.UpdateAutomationMenuCheck(isChecked);
                 if (isChecked) AutomationManager.Start();
+                else AutomationManager.Stop();
             };
             c.Children.Add(autoCb);
 

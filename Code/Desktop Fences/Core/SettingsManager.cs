@@ -156,7 +156,7 @@ namespace Desktop_Fences
                 // 3. WRITE TO THE ACTIVE SOURCE (Includes AllowAutoReposition now)
                 var optionsData = GetCurrentPropertiesAsObject();
                 string formattedJson = JsonConvert.SerializeObject(optionsData, Formatting.Indented);
-                File.WriteAllText(_activeOptionsPath, formattedJson);
+                Utility.WriteAllTextAtomic(_activeOptionsPath, formattedJson);
             }
             catch (Exception ex)
             {

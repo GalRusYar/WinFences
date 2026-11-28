@@ -21,6 +21,10 @@ namespace Desktop_Fences
 
         // JSON file path - moved from FenceManager  
         private static string _jsonFilePath;
+
+        // Debounce timer for high-frequency drag/resize persistence
+        private static System.Windows.Threading.DispatcherTimer _debouncedSaveTimer;
+        private static bool _hasPendingSave;
         #endregion
 
         #region Public Properties - Data Access
@@ -171,8 +175,68 @@ namespace Desktop_Fences
         /// Used by: FenceManager operations, fence updates, position changes
         /// Category: JSON Operations
         /// </summary>
+        /// <summary>
+        /// Schedules a debounced SaveFenceData call to avoid synchronous disk writes on every drag/resize pixel.
+        /// </summary>
+        public static void ScheduleDebouncedSave(int delayMs = 300)
+        {
+            var dispatcher = System.Windows.Application.Current?.Dispatcher;
+            if (dispatcher == null)
+            {
+                SaveFenceData();
+                return;
+            }
+
+            if (!dispatcher.CheckAccess())
+            {
+                dispatcher.BeginInvoke(new Action(() => ScheduleDebouncedSave(delayMs)));
+                return;
+            }
+
+            _hasPendingSave = true;
+            if (_debouncedSaveTimer == null)
+            {
+                _debouncedSaveTimer = new System.Windows.Threading.DispatcherTimer();
+                _debouncedSaveTimer.Tick += (s, e) =>
+                {
+                    _debouncedSaveTimer.Stop();
+                    if (_hasPendingSave)
+                    {
+                        _hasPendingSave = false;
+                        SaveFenceData();
+                    }
+                };
+            }
+
+            _debouncedSaveTimer.Stop();
+            _debouncedSaveTimer.Interval = TimeSpan.FromMilliseconds(Math.Max(50, delayMs));
+            _debouncedSaveTimer.Start();
+        }
+
+        /// <summary>
+        /// Immediately persists any pending debounced SaveFenceData changes.
+        /// </summary>
+        public static void FlushPendingSave()
+        {
+            if (!_hasPendingSave) return;
+
+            if (_debouncedSaveTimer != null && _debouncedSaveTimer.Dispatcher.CheckAccess())
+            {
+                _debouncedSaveTimer.Stop();
+            }
+
+            _hasPendingSave = false;
+            SaveFenceData();
+        }
+
         public static void SaveFenceData()
         {
+            if (_debouncedSaveTimer != null && _debouncedSaveTimer.Dispatcher.CheckAccess())
+            {
+                _debouncedSaveTimer.Stop();
+            }
+            _hasPendingSave = false;
+
             try
             {
                 var serializedData = new List<JObject>();
@@ -189,7 +253,7 @@ namespace Desktop_Fences
                 }
 
                 string formattedJson = JsonConvert.SerializeObject(serializedData, Formatting.Indented);
-                File.WriteAllText(_jsonFilePath, formattedJson);
+                Utility.WriteAllTextAtomic(_jsonFilePath, formattedJson);
 
                 LogManager.Log(LogManager.LogLevel.Debug, LogManager.LogCategory.Settings,
                     $"Saved fences.json with consistent formatting for {serializedData.Count} fences");

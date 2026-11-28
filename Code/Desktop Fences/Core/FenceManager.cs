@@ -777,6 +777,10 @@ namespace Desktop_Fences
 
                 foreach (var fence in portalFencesToRemove)
                 {
+                    if (_portalFences.ContainsKey(fence))
+                    {
+                        try { _portalFences[fence]?.Dispose(); } catch { }
+                    }
                     _portalFences.Remove(fence);
                 }
 
@@ -4038,31 +4042,18 @@ namespace Desktop_Fences
                 MigrateLegacyJson();
             }
 
-            // Sanitize Portal Fences with missing target folders
-            var invalidFences = new List<dynamic>();
-            foreach (dynamic fence in FenceDataManager.FenceData.ToList()) // Use ToList to avoid collection modification issues
+            // Keep Portal Fences whose target folder is temporarily unavailable (e.g., offline NAS/USB/cloud volume)
+            foreach (dynamic fence in FenceDataManager.FenceData)
             {
                 if (fence.ItemsType?.ToString() == "Portal")
                 {
                     string targetPath = fence.Path?.ToString();
                     if (string.IsNullOrEmpty(targetPath) || !System.IO.Directory.Exists(targetPath))
                     {
-                        invalidFences.Add(fence);
-                        LogManager.Log(LogManager.LogLevel.Warn, LogManager.LogCategory.FenceCreation, $"Marked Portal Fence '{fence.Title}' for removal due to missing target folder: {targetPath ?? "null"}");
+                        LogManager.Log(LogManager.LogLevel.Warn, LogManager.LogCategory.FenceCreation,
+                            $"Portal Fence '{fence.Title}' target folder unavailable at load time (kept in config): {targetPath ?? "null"}");
                     }
                 }
-            }
-
-            // Remove invalid fences and save
-            if (invalidFences.Any())
-            {
-                foreach (var fence in invalidFences)
-                {
-                    FenceDataManager.FenceData.Remove(fence);
-                    LogManager.Log(LogManager.LogLevel.Debug, LogManager.LogCategory.FenceCreation, $"Removed Portal Fence '{fence.Title}' from FenceDataManager.FenceData");
-                }
-                FenceDataManager.SaveFenceData();
-                LogManager.Log(LogManager.LogLevel.Debug, LogManager.LogCategory.FenceCreation, $"Saved updated fences.json after removing {invalidFences.Count} invalid Portal Fences");
             }
 
             // Clear any stuck transition states from previous session
@@ -4366,9 +4357,8 @@ namespace Desktop_Fences
                 string targetPath = fence.Path?.ToString();
                 if (string.IsNullOrEmpty(targetPath) || !System.IO.Directory.Exists(targetPath))
                 {
-                    LogManager.Log(LogManager.LogLevel.Info, LogManager.LogCategory.FenceCreation, $"Skipping creation of Portal Fence '{fence.Title}' due to missing target folder: {targetPath ?? "null"}");
-                    FenceDataManager.FenceData.Remove(fence);
-                    FenceDataManager.SaveFenceData();
+                    LogManager.Log(LogManager.LogLevel.Warn, LogManager.LogCategory.FenceCreation,
+                        $"Skipping creation of Portal Fence '{fence.Title}' because target folder is currently unavailable (preserved in config): {targetPath ?? "null"}");
                     return;
                 }
             }
@@ -4937,9 +4927,8 @@ namespace Desktop_Fences
                     {
 
                     }
-                    // Save to JSON
-                 //   MessageBox.Show("Debug: SizeChanged handler called. Saving fence data.");
-                    FenceDataManager.SaveFenceData();
+                    // Save to JSON (debounced to avoid blocking UI/disk on every resize tick)
+                    FenceDataManager.ScheduleDebouncedSave();
                     var verifyFence = FenceDataManager.FenceData.FirstOrDefault(f => f.Id?.ToString() == fenceId);
                     double verifyHeight = Utility.TryParseDoubleInvariant(verifyFence?.Height, 0);
                     double verifyUnrolled = Utility.TryParseDoubleInvariant(verifyFence?.UnrolledHeight, 0);
@@ -6249,13 +6238,18 @@ namespace Desktop_Fences
                                     System.IO.File.Copy(droppedFile, shortcutFullPath, true);
                                 }
 
+                                string resolvedTarget = isDroppedShortcut ? FilePathUtilities.GetShortcutTargetUnicodeSafe(droppedFile) : null;
+                                bool isRealNetwork = IsNetworkPath(droppedFile)
+                                    || IsNetworkPath(shortcutFullPath)
+                                    || (!string.IsNullOrEmpty(resolvedTarget) && IsNetworkPath(resolvedTarget));
+
                                 dynamic newItem = new System.Dynamic.ExpandoObject();
                                 IDictionary<string, object> newItemDict = newItem;
 
                                 newItemDict["Filename"] = shortcutName;
                                 newItemDict["IsFolder"] = isFolder;
                                 newItemDict["IsLink"] = isWebLink;
-                                newItemDict["IsNetwork"] = IsNetworkPath(shortcutName);
+                                newItemDict["IsNetwork"] = isRealNetwork;
 
                                 string displayFileName = isFolder
                                     ? System.IO.Path.GetFileName(droppedFile)
@@ -6332,7 +6326,6 @@ namespace Desktop_Fences
                                     ClickEventAdder(sp, shortcutName, isFolder, args);
 
                                     // Target Checker Logic
-                                    bool isRealNetwork = IsNetworkPath(shortcutName);
                                     bool allowNetworkChecking = _options.CheckNetworkPaths ?? false;
 
                                     if (!isRealNetwork || allowNetworkChecking)
@@ -6455,10 +6448,10 @@ namespace Desktop_Fences
                 var currentFence = FenceDataManager.FenceData.FirstOrDefault(f => f.Id?.ToString() == fenceId);
                 if (currentFence != null)
                 {
-                    // Update position and save immediately
+                    // Update position and schedule debounced save
                     currentFence.X = win.Left;
                     currentFence.Y = win.Top;
-                    FenceDataManager.SaveFenceData();
+                    FenceDataManager.ScheduleDebouncedSave();
                     LogManager.Log(LogManager.LogLevel.Debug, LogManager.LogCategory.FenceUpdate, $"Position updated for fence '{currentFence.Title}' to X={win.Left}, Y={win.Top}");
                 }
                 else

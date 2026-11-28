@@ -748,6 +748,7 @@ namespace Desktop_Fences
                 }
                 else
                 {
+                    FenceManager.ReloadFences();
                     MessageBoxesManager.ShowOKOnlyMessageBoxForm("Restore completed successfully.", "Restore");
                 }
             }

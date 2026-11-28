@@ -100,7 +100,7 @@ namespace DesktopFences
         // ── Hook callback ────────────────────────────────────────────────────
         private static IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam)
         {
-            if (nCode >= 0 && (int)wParam == WM_LBUTTONDOWN)
+            if (nCode >= 0 && wParam == (IntPtr)WM_LBUTTONDOWN)
             {
                 var data = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
                 HandleClick(data.pt, data.time);

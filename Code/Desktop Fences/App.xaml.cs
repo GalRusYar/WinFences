@@ -209,6 +209,7 @@ namespace Desktop_Fences
         {
             if (_isPrimaryInstance)
             {
+                try { FenceDataManager.FlushPendingSave(); } catch { }
                 FenceManager.RestoreStashedDesktopShortcuts();
                 InterCore.Cleanup();
                 try

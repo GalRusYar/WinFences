@@ -505,7 +505,7 @@ namespace Desktop_Fences
         {
             if (_dragPreviewWindow != null)
             {
-                double dpiScale = 1.0; // Simplified for speed, usually sufficient
+                double dpiScale = GetDpiScaleFactor(_dragPreviewWindow);
                 _dragPreviewWindow.Left = (screenPosition.X / dpiScale) + 10;
                 _dragPreviewWindow.Top = (screenPosition.Y / dpiScale) - 10;
             }

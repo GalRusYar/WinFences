@@ -611,6 +611,38 @@ namespace Desktop_Fences
         [DllImport("gdi32.dll")]
         private static extern bool DeleteObject(IntPtr hObject);
 
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool DestroyIcon(IntPtr hIcon);
+
+        /// <summary>
+        /// Writes text to a file atomically via a temporary sibling file and overwrite move.
+        /// </summary>
+        public static void WriteAllTextAtomic(string filePath, string content)
+        {
+            string directory = Path.GetDirectoryName(filePath);
+            if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
+            {
+                Directory.CreateDirectory(directory);
+            }
+
+            string tempPath = filePath + ".tmp";
+            try
+            {
+                System.IO.File.WriteAllText(tempPath, content);
+                System.IO.File.Move(tempPath, filePath, overwrite: true);
+            }
+            catch
+            {
+                try
+                {
+                    if (System.IO.File.Exists(tempPath)) System.IO.File.Delete(tempPath);
+                }
+                catch { }
+                throw;
+            }
+        }
+
         // --- NEW: Native Shell API for robust icon extraction ---
         // --- UPDATED: Strict Unicode Shell API ---
     
@@ -690,13 +722,19 @@ namespace Desktop_Fences
 
                 if (shinfo.hIcon == IntPtr.Zero) return null;
 
-                var img = System.Windows.Interop.Imaging.CreateBitmapSourceFromHIcon(
-                    shinfo.hIcon,
-                    Int32Rect.Empty,
-                    BitmapSizeOptions.FromEmptyOptions());
-
-                DeleteObject(shinfo.hIcon);
-                return img;
+                try
+                {
+                    var img = System.Windows.Interop.Imaging.CreateBitmapSourceFromHIcon(
+                        shinfo.hIcon,
+                        Int32Rect.Empty,
+                        BitmapSizeOptions.FromEmptyOptions());
+                    img.Freeze();
+                    return img;
+                }
+                finally
+                {
+                    DestroyIcon(shinfo.hIcon);
+                }
             }
             catch (Exception ex)
             {
@@ -708,7 +746,7 @@ namespace Desktop_Fences
 
         /// <summary>
         /// Checks if a shortcut points to the virtual "Applications" folder (Store App).
-        /// Uses binary inspection to find the "APPS" signature.
+        /// Inspects binary data for FOLDERID_AppsFolder GUID or shell:AppsFolder target.
         /// </summary>
         public static bool IsStoreAppShortcut(string lnkPath)
         {
@@ -716,18 +754,32 @@ namespace Desktop_Fences
             {
                 if (!System.IO.File.Exists(lnkPath)) return false;
 
-                // Read the first 4096 bytes. The "APPS" signature is always in the header.
+                // Read up to 4096 bytes of the .lnk binary header/link info
                 byte[] buffer = new byte[4096];
+                int bytesRead;
                 using (var fs = new System.IO.FileStream(lnkPath, System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.ReadWrite))
                 {
-                    fs.Read(buffer, 0, buffer.Length);
+                    bytesRead = fs.Read(buffer, 0, buffer.Length);
                 }
 
-                // Convert to ASCII. The "APPS" signature is stored as standard text.
-                string rawData = System.Text.Encoding.ASCII.GetString(buffer);
+                if (bytesRead == 0) return false;
 
-                // CHECK: "APPS" signature identifies shortcuts to shell:AppsFolder
-                return rawData.Contains("APPS");
+                ReadOnlySpan<byte> data = buffer.AsSpan(0, bytesRead);
+
+                // FOLDERID_AppsFolder {1E87508D-89C2-42F0-8A7E-645A0F50CA58} in little-endian byte order
+                ReadOnlySpan<byte> appsFolderGuid = new byte[]
+                {
+                    0x8D, 0x50, 0x87, 0x1E, 0xC2, 0x89, 0xF0, 0x42,
+                    0x8A, 0x7E, 0x64, 0x5A, 0x0F, 0x50, 0xCA, 0x58
+                };
+
+                if (data.IndexOf(appsFolderGuid) >= 0) return true;
+
+                string asciiData = System.Text.Encoding.ASCII.GetString(buffer, 0, bytesRead);
+                if (asciiData.IndexOf("shell:AppsFolder", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+
+                string utf16Data = System.Text.Encoding.Unicode.GetString(buffer, 0, bytesRead - (bytesRead % 2));
+                return utf16Data.IndexOf("shell:AppsFolder", StringComparison.OrdinalIgnoreCase) >= 0;
             }
             catch (Exception ex)
             {
