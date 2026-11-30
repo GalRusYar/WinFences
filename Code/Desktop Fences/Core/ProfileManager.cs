@@ -54,6 +54,8 @@ namespace Desktop_Fences
 
         public static string CurrentProfileName => _currentProfileName;
 
+        public static string AppBaseDir => _appBaseDir;
+
         public static string CurrentProfileDir
         {
             get

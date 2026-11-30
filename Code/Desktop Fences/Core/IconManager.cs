@@ -566,6 +566,8 @@ namespace Desktop_Fences
                     }
                     else if (Directory.Exists(targetPath))
                     {
+                        var folderShellIcon = Utility.GetShellIcon(targetPath, true);
+                        if (folderShellIcon != null) return FreezeIcon(folderShellIcon);
                         return new BitmapImage(new Uri("pack://application:,,,/Resources/folder-White.png"));
                     }
                 }
@@ -626,9 +628,13 @@ namespace Desktop_Fences
         /// </summary>
         private static ImageSource GetFolderIcon(string folderPath)
         {
-            return Directory.Exists(folderPath) ?
-                CreateFrozenBitmap("pack://application:,,,/Resources/folder-White.png") :
-                CreateFrozenBitmap("pack://application:,,,/Resources/folder-WhiteX.png");
+            if (Directory.Exists(folderPath))
+            {
+                var shellIcon = Utility.GetShellIcon(folderPath, true);
+                if (shellIcon != null) return FreezeIcon(shellIcon);
+                return CreateFrozenBitmap("pack://application:,,,/Resources/folder-White.png");
+            }
+            return CreateFrozenBitmap("pack://application:,,,/Resources/folder-WhiteX.png");
         }
 
         /// <summary>
@@ -847,7 +853,7 @@ namespace Desktop_Fences
         {
             if (panel == null) return;
 
-            panel.CacheMode = new BitmapCache { EnableClearType = false, RenderAtScale = 1.0, SnapsToDevicePixels = true };
+            panel.CacheMode = null;
             panel.UseLayoutRounding = true;
 
             if (scrollViewer != null)

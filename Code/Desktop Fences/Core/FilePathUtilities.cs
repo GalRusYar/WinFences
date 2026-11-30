@@ -32,6 +32,18 @@ namespace Desktop_Fences
                     LogManager.Log(LogManager.LogLevel.Debug, LogManager.LogCategory.IconHandling,
                     $"Attempting Unicode-safe shortcut resolution for: {shortcutPath}");
                 }
+                if (!string.IsNullOrEmpty(shortcutPath) &&
+                    !Path.IsPathRooted(shortcutPath) &&
+                    !System.IO.File.Exists(shortcutPath) &&
+                    !Directory.Exists(shortcutPath))
+                {
+                    string profileCandidate = ProfileManager.GetProfileFilePath(shortcutPath);
+                    if (System.IO.File.Exists(profileCandidate) || Directory.Exists(profileCandidate))
+                    {
+                        shortcutPath = profileCandidate;
+                    }
+                }
+
                 // Verify the shortcut file exists
                 if (!System.IO.File.Exists(shortcutPath))
                 {
@@ -140,6 +152,18 @@ namespace Desktop_Fences
                 {
                     // Not a folder, return false
                     return false;
+                }
+
+                if (!string.IsNullOrEmpty(shortcutPath) &&
+                    !Path.IsPathRooted(shortcutPath) &&
+                    !System.IO.File.Exists(shortcutPath) &&
+                    !Directory.Exists(shortcutPath))
+                {
+                    string profileCandidate = ProfileManager.GetProfileFilePath(shortcutPath);
+                    if (System.IO.File.Exists(profileCandidate) || Directory.Exists(profileCandidate))
+                    {
+                        shortcutPath = profileCandidate;
+                    }
                 }
 
                 // Check if it's a shortcut first

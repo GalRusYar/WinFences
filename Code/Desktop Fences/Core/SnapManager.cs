@@ -16,7 +16,10 @@ namespace Desktop_Fences
         private static bool _isSnapping = false;
         private static System.Windows.Threading.DispatcherTimer _saveDebounceTimer;
 
-        private static void ScheduleDebouncedSave()
+        internal static void BeginProgrammaticMove() => _isSnapping = true;
+        internal static void EndProgrammaticMove() => _isSnapping = false;
+
+        internal static void ScheduleDebouncedSave()
         {
             if (_saveDebounceTimer == null)
             {

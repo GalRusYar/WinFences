@@ -386,6 +386,15 @@ namespace Desktop_Fences
             // NEW: Context Menu Option
             CreateCheckBox(c, "Show 'New Fence' in Desktop Context Menu", "EnableContextMenu", SettingsManager.EnableContextMenu);
 
+            CreateCheckBox(c, "Hide shortcuts and folders from Desktop when added to fence", "HideDesktopItemsOnDrop", SettingsManager.HideDesktopItemsOnDrop);
+            Button btnViewHidden = CreateStyledButton("View hidden shortcuts and folders", Color.FromRgb(0, 123, 191));
+            btnViewHidden.Height = 32;
+            btnViewHidden.HorizontalAlignment = HorizontalAlignment.Left;
+            btnViewHidden.Padding = new Thickness(14, 4, 14, 4);
+            btnViewHidden.Margin = new Thickness(24, 2, 0, 10);
+            btnViewHidden.Click += (s, e) => FenceManager.OpenHiddenItemsFolder();
+            c.Children.Add(btnViewHidden);
+
             // --- NEW: Auto-Hide Options ---
             CreateSectionHeader(c, "Auto-Hide Fences", _userAccentColor);
             CreateCheckBox(c, "Auto hide fences", "AutoHideFences", SettingsManager.AutoHideFences);
@@ -1076,6 +1085,23 @@ namespace Desktop_Fences
                             {
                                 SettingsManager.EnableContextMenu = newState;
                                 RegistryHelper.ToggleContextMenu(newState);
+                            }
+                        }
+
+                        if (cb.Name == "HideDesktopItemsOnDrop")
+                        {
+                            bool newState = cb.IsChecked == true;
+                            if (SettingsManager.HideDesktopItemsOnDrop != newState)
+                            {
+                                SettingsManager.HideDesktopItemsOnDrop = newState;
+                                if (!newState)
+                                {
+                                    FenceManager.RestoreStashedDesktopShortcuts();
+                                }
+                                else
+                                {
+                                    FenceManager.SyncStashedDesktopItemsOnStartup();
+                                }
                             }
                         }
 

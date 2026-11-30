@@ -64,6 +64,7 @@ namespace Desktop_Fences
 
         // --- NEW: Context Menu Option ---
         public static bool EnableContextMenu { get; set; } = false;
+        public static bool HideDesktopItemsOnDrop { get; set; } = true;
 
         // --- NEW: Auto-Hide Fences Options ---
         public static bool AutoHideFences { get; set; } = false;
@@ -220,6 +221,7 @@ namespace Desktop_Fences
                 EnableAutoOrganizeNotifications,
                 // NEW
                 EnableContextMenu,
+                HideDesktopItemsOnDrop,
 
                 // Auto-Hide
                 AutoHideFences,
@@ -283,6 +285,7 @@ namespace Desktop_Fences
 
             // NEW
             try { EnableContextMenu = data.EnableContextMenu ?? false; } catch { EnableContextMenu = false; }
+            try { HideDesktopItemsOnDrop = data.HideDesktopItemsOnDrop ?? true; } catch { HideDesktopItemsOnDrop = true; }
 
             // Auto-Hide
             try { AutoHideFences = data.AutoHideFences ?? false; } catch { AutoHideFences = false; }

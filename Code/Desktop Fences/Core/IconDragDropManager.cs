@@ -42,6 +42,12 @@ namespace Desktop_Fences
         private static WrapPanel _sourceWrapPanel = null;
         private static Window _dragPreviewWindow = null;
         private static System.Windows.Point _lastDropIndicatorPosition = new System.Windows.Point(-1, -1);
+
+        // External / cross-fence OLE drag-out state
+        private static string _oleDragSourceFenceId = null;
+        private static StackPanel _oleDragSourcePanel = null;
+        private static JObject _oleDragSourceItem = null;
+        private static bool _oleDragHandledByInternalFence = false;
         #endregion
 
         #region Public Properties
@@ -49,6 +55,138 @@ namespace Desktop_Fences
         /// Gets whether a drag operation is currently in progress
         /// </summary>
         public static bool IsDragging => _isDragging;
+
+        public static bool IsOleDragActive => _oleDragSourceItem != null;
+
+        public static bool IsOleDragFromFence(string fenceId) =>
+            _oleDragSourceItem != null &&
+            !string.IsNullOrEmpty(fenceId) &&
+            string.Equals(_oleDragSourceFenceId, fenceId, StringComparison.OrdinalIgnoreCase);
+
+        public static bool TryCompleteInternalFenceDrop(dynamic targetFence, NonActivatingWindow targetWindow, WrapPanel targetWp)
+        {
+            if (_oleDragSourceItem == null || targetFence == null) return false;
+            string targetId = targetFence.Id?.ToString();
+            if (!string.IsNullOrEmpty(targetId) &&
+                string.Equals(targetId, _oleDragSourceFenceId, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            if (FenceManager.AddClonedItemToFence(targetFence, targetWindow, targetWp, _oleDragSourceItem))
+            {
+                _oleDragHandledByInternalFence = true;
+                return true;
+            }
+            return false;
+        }
+
+        public static void BeginExternalDragOut(StackPanel iconStackPanel, string itemFilePath)
+        {
+            if (iconStackPanel == null || string.IsNullOrEmpty(itemFilePath)) return;
+            if (itemFilePath.StartsWith("INTERNAL_BLANK_", StringComparison.Ordinal)) return;
+            if (_oleDragSourceItem != null) return;
+
+            try
+            {
+                NonActivatingWindow parentWindow = FindVisualParent<NonActivatingWindow>(iconStackPanel);
+                if (parentWindow == null) return;
+
+                string fenceId = parentWindow.Tag?.ToString();
+                if (string.IsNullOrEmpty(fenceId)) return;
+
+                var fenceData = FenceManager.GetFenceData();
+                dynamic fence = fenceData?.FirstOrDefault(f => f.Id?.ToString() == fenceId);
+                if (fence == null || fence.ItemsType?.ToString() != "Data") return;
+
+                JObject draggedItem = null;
+                bool tabsEnabled = fence.TabsEnabled?.ToString().ToLower() == "true";
+                if (tabsEnabled)
+                {
+                    var tabs = fence.Tabs as JArray;
+                    int currentTabIndex = Convert.ToInt32(fence.CurrentTab?.ToString() ?? "0");
+                    if (tabs != null && currentTabIndex >= 0 && currentTabIndex < tabs.Count)
+                    {
+                        var tabItems = (tabs[currentTabIndex] as JObject)?["Items"] as JArray;
+                        draggedItem = tabItems?.OfType<JObject>()
+                            .FirstOrDefault(i => FenceManager.PathsMatch(i["Filename"]?.ToString(), itemFilePath));
+                    }
+                }
+                if (draggedItem == null)
+                {
+                    var mainItems = fence.Items as JArray;
+                    draggedItem = mainItems?.OfType<JObject>()
+                        .FirstOrDefault(i => FenceManager.PathsMatch(i["Filename"]?.ToString(), itemFilePath));
+                }
+                if (draggedItem == null) return;
+
+                string stashLoc = draggedItem["StashedLocation"]?.ToString();
+                string resolvedItemPath = FenceManager.ResolveItemFullPath(itemFilePath);
+
+                string dragPayloadPath = null;
+                bool fromStash = false;
+                if (!string.IsNullOrEmpty(stashLoc) &&
+                    (System.IO.File.Exists(stashLoc) || System.IO.Directory.Exists(stashLoc)))
+                {
+                    dragPayloadPath = stashLoc;
+                    fromStash = true;
+                }
+                else if (!string.IsNullOrEmpty(resolvedItemPath) &&
+                    (System.IO.File.Exists(resolvedItemPath) || System.IO.Directory.Exists(resolvedItemPath)))
+                {
+                    dragPayloadPath = resolvedItemPath;
+                }
+                else
+                {
+                    return;
+                }
+
+                DragDropEffects allowedEffects = (!fromStash && FenceManager.CountItemsUsingFilename(itemFilePath) > 1)
+                    ? DragDropEffects.Copy
+                    : (DragDropEffects.Move | DragDropEffects.Copy);
+
+                var dataObj = new DataObject();
+                var fileList = new System.Collections.Specialized.StringCollection { dragPayloadPath };
+                dataObj.SetFileDropList(fileList);
+                dataObj.SetData("WinFencesInternalItemDrag", itemFilePath);
+
+                _oleDragSourceFenceId = fenceId;
+                _oleDragSourcePanel = iconStackPanel;
+                _oleDragSourceItem = draggedItem;
+                _oleDragHandledByInternalFence = false;
+
+                DragDropEffects result = DragDropEffects.None;
+                try
+                {
+                    result = DragDrop.DoDragDrop(iconStackPanel, dataObj, allowedEffects);
+                }
+                finally
+                {
+                    bool internalDrop = _oleDragHandledByInternalFence;
+                    _oleDragSourceFenceId = null;
+                    _oleDragSourcePanel = null;
+                    _oleDragSourceItem = null;
+                    _oleDragHandledByInternalFence = false;
+
+                    if (internalDrop)
+                    {
+                        FenceManager.RemoveFenceIconItem(iconStackPanel, itemFilePath, restoreStashed: false, explicitTargetItem: draggedItem);
+                    }
+                    else if (result != DragDropEffects.None)
+                    {
+                        FenceManager.CompleteExternalDragOutCleanup(iconStackPanel, itemFilePath, dragPayloadPath, fromStash, result);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _oleDragSourceFenceId = null;
+                _oleDragSourcePanel = null;
+                _oleDragSourceItem = null;
+                _oleDragHandledByInternalFence = false;
+                LogManager.Log(LogManager.LogLevel.Error, LogManager.LogCategory.UI, $"Error starting external drag out: {ex.Message}");
+            }
+        }
         #endregion
 
         #region Public Methods

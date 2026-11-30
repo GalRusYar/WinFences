@@ -203,7 +203,9 @@ namespace Desktop_Fences
             ["Spell Check"] = "Проверка орфографии",
             ["Cut Item"] = "Вырезать элемент",
             ["Rename item"] = "Переименовать",
-            ["Delete item"] = "Удалить элемент"
+            ["Delete item"] = "Удалить элемент",
+            ["Hide shortcuts and folders from Desktop when added to fence"] = "Скрывать ярлыки и папки с рабочего стола при добавлении в контейнер",
+            ["View hidden shortcuts and folders"] = "Посмотреть скрытые ярлыки и папки"
         };
 
         public static string T(string text)

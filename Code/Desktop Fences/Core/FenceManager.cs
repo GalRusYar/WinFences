@@ -102,7 +102,7 @@ namespace Desktop_Fences
         private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<StackPanel, AttachedClickHandlers> _attachedClickHandlers =
             new System.Runtime.CompilerServices.ConditionalWeakTable<StackPanel, AttachedClickHandlers>();
 
-        private static bool PathsMatch(string pathA, string pathB)
+        internal static bool PathsMatch(string pathA, string pathB)
         {
             if (string.IsNullOrWhiteSpace(pathA) || string.IsNullOrWhiteSpace(pathB)) return false;
             if (string.Equals(pathA, pathB, StringComparison.OrdinalIgnoreCase)) return true;
@@ -944,37 +944,214 @@ namespace Desktop_Fences
 
         // Builds the heart ContextMenu for a fence with consistent items and dynamic state
         // v2.5.4 .183: Swapped Tabs/Delete position for better UX safety
-        private static string GetStashDir() => System.IO.Path.Combine(ProfileManager.CurrentProfileDir, "HiddenDesktopShortcuts");
+        private static string GetStashDir() => System.IO.Path.Combine(ProfileManager.AppBaseDir, "HiddenDesktopShortcuts");
+        private static string GetLegacyProfileStashDir() => System.IO.Path.Combine(ProfileManager.CurrentProfileDir, "HiddenDesktopShortcuts");
 
-        public static void StashDesktopShortcut(string droppedFile)
+        public static void OpenHiddenItemsFolder()
         {
             try
             {
-                if (string.IsNullOrEmpty(droppedFile) || !System.IO.File.Exists(droppedFile)) return;
-                string fileDir = System.IO.Path.GetDirectoryName(droppedFile);
-                string userDesktop = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
-                string commonDesktop = Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory);
+                string stashDir = GetStashDir();
+                System.IO.Directory.CreateDirectory(stashDir);
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = stashDir,
+                    UseShellExecute = true
+                });
+            }
+            catch (Exception ex)
+            {
+                LogManager.Log(LogManager.LogLevel.Error, LogManager.LogCategory.UI, $"Failed to open hidden items folder: {ex.Message}");
+            }
+        }
 
-                string subFolder = null;
-                if (string.Equals(fileDir, userDesktop, StringComparison.OrdinalIgnoreCase))
-                    subFolder = "User";
-                else if (string.Equals(fileDir, commonDesktop, StringComparison.OrdinalIgnoreCase))
-                    subFolder = "Common";
+        private static string GetDesktopSubFolder(string itemPath)
+        {
+            if (string.IsNullOrEmpty(itemPath)) return null;
+            string trimmed = itemPath.TrimEnd(System.IO.Path.DirectorySeparatorChar, System.IO.Path.AltDirectorySeparatorChar);
+            string parentDir = System.IO.Path.GetDirectoryName(trimmed);
+            if (string.IsNullOrEmpty(parentDir)) return null;
 
-                if (subFolder == null) return;
+            string userDesktop = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
+            string commonDesktop = Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory);
+
+            if (string.Equals(parentDir, userDesktop, StringComparison.OrdinalIgnoreCase))
+                return "User";
+            if (!string.IsNullOrEmpty(commonDesktop) && string.Equals(parentDir, commonDesktop, StringComparison.OrdinalIgnoreCase))
+                return "Common";
+
+            return null;
+        }
+
+        private static string GetUniqueStashTargetPath(string stashSubDir, string itemName, bool isDirectory)
+        {
+            string basePath = System.IO.Path.Combine(stashSubDir, itemName);
+            if (!System.IO.File.Exists(basePath) && !System.IO.Directory.Exists(basePath))
+                return basePath;
+
+            string stem = isDirectory ? itemName : System.IO.Path.GetFileNameWithoutExtension(itemName);
+            string ext = isDirectory ? "" : System.IO.Path.GetExtension(itemName);
+            int counter = 1;
+            string candidate;
+            do
+            {
+                candidate = System.IO.Path.Combine(stashSubDir, $"{stem} ({counter++}){ext}");
+            }
+            while (System.IO.File.Exists(candidate) || System.IO.Directory.Exists(candidate));
+            return candidate;
+        }
+
+        private static void MoveDirectorySafely(string sourceDir, string destDir)
+        {
+            if (string.Equals(System.IO.Path.GetPathRoot(sourceDir), System.IO.Path.GetPathRoot(destDir), StringComparison.OrdinalIgnoreCase))
+            {
+                System.IO.Directory.Move(sourceDir, destDir);
+                return;
+            }
+            CopyDirectoryRecursive(sourceDir, destDir);
+            System.IO.Directory.Delete(sourceDir, true);
+        }
+
+        private static void CopyDirectoryRecursive(string sourceDir, string destDir)
+        {
+            System.IO.Directory.CreateDirectory(destDir);
+            foreach (string file in System.IO.Directory.GetFiles(sourceDir))
+            {
+                string destFile = System.IO.Path.Combine(destDir, System.IO.Path.GetFileName(file));
+                System.IO.File.Copy(file, destFile, true);
+            }
+            foreach (string subDir in System.IO.Directory.GetDirectories(sourceDir))
+            {
+                string destSub = System.IO.Path.Combine(destDir, System.IO.Path.GetFileName(subDir));
+                CopyDirectoryRecursive(subDir, destSub);
+            }
+        }
+
+        private static void UpdateShortcutTargetPath(string shortcutRelOrFullPath, string newTargetPath)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(shortcutRelOrFullPath) || string.IsNullOrEmpty(newTargetPath)) return;
+                string fullLnkPath = System.IO.Path.IsPathRooted(shortcutRelOrFullPath)
+                    ? shortcutRelOrFullPath
+                    : ProfileManager.GetProfileFilePath(shortcutRelOrFullPath);
+                if (!System.IO.File.Exists(fullLnkPath) ||
+                    !string.Equals(System.IO.Path.GetExtension(fullLnkPath), ".lnk", StringComparison.OrdinalIgnoreCase))
+                    return;
+
+                IWshRuntimeLibrary.WshShell shell = new IWshRuntimeLibrary.WshShell();
+                IWshRuntimeLibrary.IWshShortcut shortcut = (IWshRuntimeLibrary.IWshShortcut)shell.CreateShortcut(fullLnkPath);
+                if (!string.Equals(shortcut.TargetPath, newTargetPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    shortcut.TargetPath = newTargetPath;
+                    if (System.IO.Directory.Exists(newTargetPath))
+                    {
+                        shortcut.WorkingDirectory = newTargetPath;
+                    }
+                    shortcut.Save();
+                }
+            }
+            catch (Exception ex)
+            {
+                LogManager.Log(LogManager.LogLevel.Warn, LogManager.LogCategory.General, $"Failed to update shortcut target for '{shortcutRelOrFullPath}': {ex.Message}");
+            }
+        }
+
+        private static IEnumerable<(string FenceId, JObject Item)> EnumerateAllFenceItemObjects()
+        {
+            if (FenceDataManager.FenceData == null) yield break;
+            foreach (dynamic fence in FenceDataManager.FenceData)
+            {
+                if (fence == null) continue;
+                string fenceId = fence.Id?.ToString();
+
+                var items = fence.Items as JArray;
+                if (items != null)
+                {
+                    foreach (var token in items)
+                    {
+                        if (token is JObject obj) yield return (fenceId, obj);
+                    }
+                }
+
+                var tabs = fence.Tabs as JArray;
+                if (tabs != null)
+                {
+                    foreach (var tab in tabs)
+                    {
+                        var tabItems = (tab as JObject)?["Items"] as JArray;
+                        if (tabItems != null)
+                        {
+                            foreach (var token in tabItems)
+                            {
+                                if (token is JObject obj) yield return (fenceId, obj);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        public static string TryStashDesktopShortcut(string droppedFile)
+        {
+            try
+            {
+                if (!SettingsManager.HideDesktopItemsOnDrop) return null;
+                if (string.IsNullOrEmpty(droppedFile) || !System.IO.File.Exists(droppedFile)) return null;
+                string subFolder = GetDesktopSubFolder(droppedFile);
+                if (subFolder == null) return null;
 
                 string stashSubDir = System.IO.Path.Combine(GetStashDir(), subFolder);
                 System.IO.Directory.CreateDirectory(stashSubDir);
-                string destPath = System.IO.Path.Combine(stashSubDir, System.IO.Path.GetFileName(droppedFile));
-                if (!System.IO.File.Exists(destPath))
-                {
-                    System.IO.File.Move(droppedFile, destPath);
-                }
+                string destPath = GetUniqueStashTargetPath(stashSubDir, System.IO.Path.GetFileName(droppedFile), false);
+                System.IO.File.Move(droppedFile, destPath);
+                return destPath;
             }
-            catch { }
+            catch (Exception ex)
+            {
+                LogManager.Log(LogManager.LogLevel.Warn, LogManager.LogCategory.General, $"Failed to stash desktop shortcut '{droppedFile}': {ex.Message}");
+                return null;
+            }
         }
 
-        private static void RestoreStashFolderToTarget(string sourceDir, string targetDesktopDir)
+        public static void StashDesktopShortcut(string droppedFile)
+        {
+            TryStashDesktopShortcut(droppedFile);
+        }
+
+        public static string TryStashDesktopFolder(string droppedFolder)
+        {
+            try
+            {
+                if (!SettingsManager.HideDesktopItemsOnDrop) return null;
+                if (string.IsNullOrEmpty(droppedFolder) || !System.IO.Directory.Exists(droppedFolder)) return null;
+
+                string normalized = droppedFolder.TrimEnd(System.IO.Path.DirectorySeparatorChar, System.IO.Path.AltDirectorySeparatorChar);
+                string subFolder = GetDesktopSubFolder(normalized);
+                if (subFolder == null) return null;
+
+                string fullSrc = System.IO.Path.GetFullPath(normalized).TrimEnd(System.IO.Path.DirectorySeparatorChar);
+                string fullExeDir = System.IO.Path.GetFullPath(ProfileManager.AppBaseDir).TrimEnd(System.IO.Path.DirectorySeparatorChar);
+                if (fullExeDir.StartsWith(fullSrc + System.IO.Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(fullExeDir, fullSrc, StringComparison.OrdinalIgnoreCase))
+                {
+                    return null;
+                }
+
+                string stashSubDir = System.IO.Path.Combine(GetStashDir(), subFolder);
+                System.IO.Directory.CreateDirectory(stashSubDir);
+                string destPath = GetUniqueStashTargetPath(stashSubDir, System.IO.Path.GetFileName(normalized), true);
+                MoveDirectorySafely(normalized, destPath);
+                return destPath;
+            }
+            catch (Exception ex)
+            {
+                LogManager.Log(LogManager.LogLevel.Warn, LogManager.LogCategory.General, $"Failed to stash desktop folder '{droppedFolder}': {ex.Message}");
+                return null;
+            }
+        }
+
+        private static void RestoreStashFolderToTarget(string sourceDir, string targetDesktopDir, bool skipReservedSubDirs = false)
         {
             if (string.IsNullOrEmpty(sourceDir) || !System.IO.Directory.Exists(sourceDir) || string.IsNullOrEmpty(targetDesktopDir))
                 return;
@@ -984,31 +1161,467 @@ namespace Desktop_Fences
                 try
                 {
                     string destPath = System.IO.Path.Combine(targetDesktopDir, System.IO.Path.GetFileName(file));
-                    if (!System.IO.File.Exists(destPath))
+                    if (!System.IO.File.Exists(destPath) && !System.IO.Directory.Exists(destPath))
                     {
                         System.IO.File.Move(file, destPath);
                     }
                 }
                 catch { }
             }
+
+            foreach (string dir in System.IO.Directory.GetDirectories(sourceDir))
+            {
+                try
+                {
+                    string dirName = System.IO.Path.GetFileName(dir);
+                    if (skipReservedSubDirs &&
+                        (string.Equals(dirName, "User", StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(dirName, "Common", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        continue;
+                    }
+
+                    string destPath = System.IO.Path.Combine(targetDesktopDir, dirName);
+                    if (!System.IO.Directory.Exists(destPath) && !System.IO.File.Exists(destPath))
+                    {
+                        MoveDirectorySafely(dir, destPath);
+                    }
+                }
+                catch { }
+            }
+        }
+
+        private static void RestoreStashRoot(string stashRoot, string userDesktop, string commonDesktop)
+        {
+            if (string.IsNullOrEmpty(stashRoot) || !System.IO.Directory.Exists(stashRoot)) return;
+            RestoreStashFolderToTarget(System.IO.Path.Combine(stashRoot, "User"), userDesktop);
+            if (!string.IsNullOrEmpty(commonDesktop))
+                RestoreStashFolderToTarget(System.IO.Path.Combine(stashRoot, "Common"), commonDesktop);
+            RestoreStashFolderToTarget(stashRoot, userDesktop, skipReservedSubDirs: true);
         }
 
         public static void RestoreStashedDesktopShortcuts()
         {
             try
             {
-                string stashDir = GetStashDir();
-                if (!System.IO.Directory.Exists(stashDir)) return;
-
                 string userDesktop = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
                 string commonDesktop = Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory);
 
-                RestoreStashFolderToTarget(System.IO.Path.Combine(stashDir, "User"), userDesktop);
-                RestoreStashFolderToTarget(System.IO.Path.Combine(stashDir, "Common"), commonDesktop);
-                // Legacy flat stash fallback -> user desktop
-                RestoreStashFolderToTarget(stashDir, userDesktop);
+                RestoreStashRoot(GetStashDir(), userDesktop, commonDesktop);
+
+                string legacyDir = GetLegacyProfileStashDir();
+                if (!string.Equals(legacyDir, GetStashDir(), StringComparison.OrdinalIgnoreCase))
+                {
+                    RestoreStashRoot(legacyDir, userDesktop, commonDesktop);
+                }
+
+                foreach (var entry in EnumerateAllFenceItemObjects())
+                {
+                    string origPath = entry.Item["StashedOriginalPath"]?.ToString();
+                    string filename = entry.Item["Filename"]?.ToString();
+                    if (!string.IsNullOrEmpty(origPath) &&
+                        (System.IO.Directory.Exists(origPath) || System.IO.File.Exists(origPath)))
+                    {
+                        UpdateShortcutTargetPath(filename, origPath);
+                    }
+                }
             }
             catch { }
+        }
+
+        public static void SyncStashedDesktopItemsOnStartup()
+        {
+            try
+            {
+                if (!SettingsManager.HideDesktopItemsOnDrop)
+                {
+                    RestoreStashedDesktopShortcuts();
+                    return;
+                }
+
+                bool anyMetadataChanged = false;
+                foreach (var entry in EnumerateAllFenceItemObjects())
+                {
+                    string origPath = entry.Item["StashedOriginalPath"]?.ToString();
+                    if (string.IsNullOrEmpty(origPath)) continue;
+
+                    string filename = entry.Item["Filename"]?.ToString();
+                    string existingStash = entry.Item["StashedLocation"]?.ToString();
+
+                    if (System.IO.Directory.Exists(origPath))
+                    {
+                        string newStash = TryStashDesktopFolder(origPath);
+                        if (!string.IsNullOrEmpty(newStash))
+                        {
+                            entry.Item["StashedLocation"] = newStash;
+                            anyMetadataChanged = true;
+                            UpdateShortcutTargetPath(filename, newStash);
+                        }
+                    }
+                    else if (!string.IsNullOrEmpty(existingStash) && System.IO.Directory.Exists(existingStash))
+                    {
+                        UpdateShortcutTargetPath(filename, existingStash);
+                    }
+                    else if (System.IO.File.Exists(origPath))
+                    {
+                        string newStash = TryStashDesktopShortcut(origPath);
+                        if (!string.IsNullOrEmpty(newStash))
+                        {
+                            entry.Item["StashedLocation"] = newStash;
+                            anyMetadataChanged = true;
+                        }
+                    }
+                }
+
+                if (anyMetadataChanged)
+                {
+                    FenceDataManager.SaveFenceData();
+                }
+            }
+            catch (Exception ex)
+            {
+                LogManager.Log(LogManager.LogLevel.Error, LogManager.LogCategory.General, $"Error syncing stashed desktop items: {ex.Message}");
+            }
+        }
+
+        private static bool IsStashedPathUsedElsewhere(string origPath, string stashLoc, JToken currentItem, string excludeFenceId)
+        {
+            foreach (var entry in EnumerateAllFenceItemObjects())
+            {
+                if (object.ReferenceEquals(entry.Item, currentItem)) continue;
+                if (!string.IsNullOrEmpty(excludeFenceId) &&
+                    string.Equals(entry.FenceId, excludeFenceId, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                string otherOrig = entry.Item["StashedOriginalPath"]?.ToString();
+                string otherStash = entry.Item["StashedLocation"]?.ToString();
+                if ((!string.IsNullOrEmpty(origPath) && string.Equals(otherOrig, origPath, StringComparison.OrdinalIgnoreCase)) ||
+                    (!string.IsNullOrEmpty(stashLoc) && string.Equals(otherStash, stashLoc, StringComparison.OrdinalIgnoreCase)))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static void RestoreStashedItemFromMetadata(JToken item, string excludeFenceId = null)
+        {
+            try
+            {
+                if (item == null) return;
+                string origPath = item["StashedOriginalPath"]?.ToString();
+                if (string.IsNullOrEmpty(origPath)) return;
+
+                string normalizedOrig = origPath.TrimEnd(System.IO.Path.DirectorySeparatorChar, System.IO.Path.AltDirectorySeparatorChar);
+                string stashLoc = item["StashedLocation"]?.ToString();
+                if (string.IsNullOrEmpty(stashLoc))
+                {
+                    string sub = GetDesktopSubFolder(normalizedOrig);
+                    if (sub == null) return;
+                    stashLoc = System.IO.Path.Combine(GetStashDir(), sub, System.IO.Path.GetFileName(normalizedOrig));
+                }
+
+                if (IsStashedPathUsedElsewhere(origPath, stashLoc, item, excludeFenceId))
+                    return;
+
+                if (System.IO.Directory.Exists(stashLoc))
+                {
+                    if (!System.IO.Directory.Exists(normalizedOrig) && !System.IO.File.Exists(normalizedOrig))
+                    {
+                        MoveDirectorySafely(stashLoc, normalizedOrig);
+                        UpdateShortcutTargetPath(item["Filename"]?.ToString(), normalizedOrig);
+                    }
+                }
+                else if (System.IO.File.Exists(stashLoc))
+                {
+                    if (!System.IO.File.Exists(normalizedOrig) && !System.IO.Directory.Exists(normalizedOrig))
+                    {
+                        System.IO.File.Move(stashLoc, normalizedOrig);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                LogManager.Log(LogManager.LogLevel.Warn, LogManager.LogCategory.General, $"Failed to restore stashed item: {ex.Message}");
+            }
+        }
+
+        private static void RestoreStashedItemsForFence(dynamic fence)
+        {
+            try
+            {
+                if (fence == null) return;
+                string fenceId = fence.Id?.ToString();
+
+                var items = fence.Items as JArray;
+                if (items != null)
+                {
+                    foreach (var item in items)
+                        RestoreStashedItemFromMetadata(item, fenceId);
+                }
+
+                var tabs = fence.Tabs as JArray;
+                if (tabs != null)
+                {
+                    foreach (var tab in tabs)
+                    {
+                        var tabItems = (tab as JObject)?["Items"] as JArray;
+                        if (tabItems != null)
+                        {
+                            foreach (var item in tabItems)
+                                RestoreStashedItemFromMetadata(item, fenceId);
+                        }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        internal static string ResolveItemFullPath(string itemPath)
+        {
+            if (string.IsNullOrEmpty(itemPath)) return itemPath;
+            if (System.IO.Path.IsPathRooted(itemPath)) return itemPath;
+            string profilePath = ProfileManager.GetProfileFilePath(itemPath);
+            if (System.IO.File.Exists(profilePath) || System.IO.Directory.Exists(profilePath))
+                return profilePath;
+            return System.IO.Path.GetFullPath(itemPath);
+        }
+
+        internal static int CountItemsUsingFilename(string filename)
+        {
+            if (string.IsNullOrEmpty(filename)) return 0;
+            int count = 0;
+            foreach (var entry in EnumerateAllFenceItemObjects())
+            {
+                if (PathsMatch(entry.Item["Filename"]?.ToString(), filename))
+                    count++;
+            }
+            return count;
+        }
+
+        internal static bool RemoveFenceIconItem(StackPanel sp, string filePath, bool restoreStashed = true, JObject explicitTargetItem = null)
+        {
+            try
+            {
+                if (sp == null) return false;
+
+                NonActivatingWindow parentWin = FindVisualParent<NonActivatingWindow>(sp);
+                string fenceId = parentWin?.Tag?.ToString();
+                var liveFence = !string.IsNullOrEmpty(fenceId)
+                    ? FenceDataManager.FenceData.FirstOrDefault(f => f.Id?.ToString() == fenceId)
+                    : null;
+
+                bool dataRemoved = false;
+                if (liveFence != null)
+                {
+                    JArray targetArray = null;
+                    JObject liveItem = null;
+                    bool tabsEnabled = liveFence.TabsEnabled?.ToString().ToLower() == "true";
+                    int tabIdx = 0;
+                    bool removedFromActiveTab = false;
+
+                    if (tabsEnabled)
+                    {
+                        var tabs = liveFence.Tabs as JArray;
+                        tabIdx = Convert.ToInt32(liveFence.CurrentTab?.ToString() ?? "0");
+                        if (tabs != null && tabIdx >= 0 && tabIdx < tabs.Count)
+                        {
+                            var tabItems = tabs[tabIdx]["Items"] as JArray;
+                            if (tabItems != null)
+                            {
+                                var found = explicitTargetItem != null && tabItems.Contains(explicitTargetItem)
+                                    ? explicitTargetItem
+                                    : tabItems.OfType<JObject>().FirstOrDefault(i => PathsMatch(i["Filename"]?.ToString(), filePath));
+                                if (found != null)
+                                {
+                                    targetArray = tabItems;
+                                    liveItem = found;
+                                    removedFromActiveTab = true;
+                                }
+                            }
+                        }
+                    }
+
+                    if (liveItem == null)
+                    {
+                        var mainItems = liveFence.Items as JArray;
+                        if (mainItems != null)
+                        {
+                            var found = explicitTargetItem != null && mainItems.Contains(explicitTargetItem)
+                                ? explicitTargetItem
+                                : mainItems.OfType<JObject>().FirstOrDefault(i => PathsMatch(i["Filename"]?.ToString(), filePath));
+                            if (found != null)
+                            {
+                                targetArray = mainItems;
+                                liveItem = found;
+                            }
+                        }
+                    }
+
+                    if (targetArray != null && liveItem != null)
+                    {
+                        if (restoreStashed)
+                        {
+                            RestoreStashedItemFromMetadata(liveItem);
+                        }
+
+                        targetArray.Remove(liveItem);
+                        dataRemoved = true;
+
+                        if (!string.IsNullOrEmpty(fenceId))
+                        {
+                            if (removedFromActiveTab && tabIdx == 0)
+                                SynchronizeTab0Content(fenceId, "tab0", "remove");
+                            else if (!tabsEnabled)
+                                SynchronizeTab0Content(fenceId, "main", "remove");
+                        }
+
+                        FenceDataManager.SaveFenceData();
+                    }
+                }
+
+                WrapPanel wp = FindVisualParent<WrapPanel>(sp);
+                if (wp != null)
+                {
+                    wp.Children.Remove(sp);
+                    wp.CacheMode = null;
+                    wp.InvalidateMeasure();
+                    wp.InvalidateArrange();
+                    wp.InvalidateVisual();
+
+                    var sv = FindVisualParent<ScrollViewer>(wp);
+                    sv?.InvalidateVisual();
+                    wp.UpdateLayout();
+                }
+
+                return dataRemoved || wp != null;
+            }
+            catch (Exception ex)
+            {
+                LogManager.Log(LogManager.LogLevel.Error, LogManager.LogCategory.UI, $"Error removing fence item '{filePath}': {ex.Message}");
+                return false;
+            }
+        }
+
+        internal static void CompleteExternalDragOutCleanup(StackPanel sp, string filePath, string draggedPayloadPath, bool fromStash, DragDropEffects result)
+        {
+            try
+            {
+                RemoveFenceIconItem(sp, filePath, restoreStashed: false);
+
+                if (fromStash && !string.IsNullOrEmpty(filePath) && CountItemsUsingFilename(filePath) == 0)
+                {
+                    string profileShortcut = ResolveItemFullPath(filePath);
+                    string shortcutsRoot = ProfileManager.GetProfileFilePath("Shortcuts");
+                    if (!string.IsNullOrEmpty(profileShortcut) &&
+                        !string.IsNullOrEmpty(shortcutsRoot) &&
+                        profileShortcut.StartsWith(shortcutsRoot, StringComparison.OrdinalIgnoreCase) &&
+                        System.IO.File.Exists(profileShortcut))
+                    {
+                        try { System.IO.File.Delete(profileShortcut); } catch { }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                LogManager.Log(LogManager.LogLevel.Warn, LogManager.LogCategory.UI, $"External drag cleanup warning for '{filePath}': {ex.Message}");
+            }
+        }
+
+        internal static bool AddClonedItemToFence(dynamic targetFence, NonActivatingWindow win, WrapPanel wpcont, JObject sourceItem)
+        {
+            try
+            {
+                if (targetFence == null || win == null || wpcont == null || sourceItem == null) return false;
+                if (targetFence.ItemsType?.ToString() != "Data") return false;
+
+                string fenceId = targetFence.Id?.ToString();
+                var freshFence = !string.IsNullOrEmpty(fenceId)
+                    ? FenceDataManager.FenceData.FirstOrDefault(f => f.Id?.ToString() == fenceId)
+                    : null;
+                dynamic targetFenceObj = freshFence ?? targetFence;
+
+                JArray items = null;
+                bool tabsEnabled = targetFenceObj.TabsEnabled?.ToString().ToLower() == "true";
+                bool addedToTab0 = false;
+
+                if (tabsEnabled)
+                {
+                    int currentTab = Convert.ToInt32(targetFenceObj.CurrentTab?.ToString() ?? "0");
+                    var tabs = targetFenceObj.Tabs as JArray;
+                    if (tabs != null && currentTab >= 0 && currentTab < tabs.Count)
+                    {
+                        var activeTab = tabs[currentTab] as JObject;
+                        if (activeTab != null)
+                        {
+                            items = activeTab["Items"] as JArray;
+                            if (items == null)
+                            {
+                                items = new JArray();
+                                activeTab["Items"] = items;
+                            }
+                            addedToTab0 = (currentTab == 0);
+                        }
+                    }
+                }
+
+                if (items == null)
+                {
+                    items = targetFenceObj.Items as JArray;
+                    if (items == null)
+                    {
+                        items = new JArray();
+                        if (targetFenceObj is JObject jf) jf["Items"] = items;
+                        else targetFenceObj.Items = items;
+                    }
+                }
+
+                JObject cloned = (JObject)sourceItem.DeepClone();
+                cloned["DisplayOrder"] = items.Count;
+                items.Add(cloned);
+
+                if (!string.IsNullOrEmpty(fenceId))
+                {
+                    if (addedToTab0) SynchronizeTab0Content(fenceId, "tab0", "add");
+                    else if (!tabsEnabled) SynchronizeTab0Content(fenceId, "main", "add");
+                }
+
+                if (freshFence != null)
+                {
+                    int fenceIndex = FenceDataManager.FenceData.FindIndex(f => f.Id?.ToString() == fenceId);
+                    if (fenceIndex >= 0)
+                    {
+                        FenceDataManager.FenceData[fenceIndex] = freshFence;
+                    }
+                }
+                FenceDataManager.SaveFenceData();
+
+                AddIcon(cloned, wpcont, targetFenceObj);
+                StackPanel sp = wpcont.Children[wpcont.Children.Count - 1] as StackPanel;
+                if (sp != null)
+                {
+                    string shortcutName = cloned["Filename"]?.ToString() ?? "";
+                    bool isFolder = cloned["IsFolder"]?.Value<bool>() ?? false;
+                    string resolvedShortcut = ResolveItemFullPath(shortcutName);
+                    string args = Utility.GetShortcutArguments(resolvedShortcut);
+                    ClickEventAdder(sp, shortcutName, isFolder, args);
+
+                    bool isRealNetwork = IsNetworkPath(shortcutName);
+                    bool allowNetworkChecking = _options.CheckNetworkPaths ?? false;
+                    if (!isRealNetwork || allowNetworkChecking)
+                    {
+                        CurrentTargetChecker?.AddCheckAction(shortcutName, () => UpdateIcon(sp, shortcutName, isFolder), isFolder);
+                    }
+
+                    AttachIconContextMenu(sp, cloned, targetFenceObj, win);
+                }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                LogManager.Log(LogManager.LogLevel.Error, LogManager.LogCategory.UI, $"Failed to move item into target fence: {ex.Message}");
+                return false;
+            }
         }
 
         private static void ShowRenameFenceDialog(dynamic fence)
@@ -1170,6 +1783,11 @@ namespace Desktop_Fences
                 bool result = MessageBoxesManager.ShowCustomMessageBoxForm();
                 if (result == true)
                 {
+                    if (fence.ItemsType?.ToString() == "Data")
+                    {
+                        RestoreStashedItemsForFence(fence);
+                    }
+
                     if (SettingsManager.ExportShortcutsOnFenceDeletion && fence.ItemsType?.ToString() == "Data")
                     {
                         ExportAllIconsToDesktop(fence, false);
@@ -1411,37 +2029,8 @@ namespace Desktop_Fences
                 {
                     try
                     {
-                        // Use the LIVE lookup to find the item to remove
-                        var liveItem = GetLiveItem(); // Returns the JObject from the array
-
-                        // We need the Array itself to remove the item
-                        string fenceId = fence.Id?.ToString();
-                        var liveFence = FenceDataManager.FenceData.FirstOrDefault(f => f.Id?.ToString() == fenceId);
-
-                        if (liveFence != null && liveItem != null)
-                        {
-                            // Logic to locate the array containing liveItem
-                            JArray targetArray = liveFence.Items as JArray; // Default to main
-
-                            bool tabsEnabled = liveFence.TabsEnabled?.ToString().ToLower() == "true";
-                            if (tabsEnabled)
-                            {
-                                var tabs = liveFence.Tabs as JArray;
-                                int tabIdx = Convert.ToInt32(liveFence.CurrentTab?.ToString() ?? "0");
-                                if (tabs != null && tabIdx < tabs.Count)
-                                {
-                                    targetArray = tabs[tabIdx]["Items"] as JArray;
-                                }
-                            }
-
-                            if (targetArray != null)
-                            {
-                                targetArray.Remove(liveItem);
-                                FenceDataManager.SaveFenceData();
-                                var wp = VisualTreeHelper.GetParent(sp) as WrapPanel;
-                                if (wp != null) wp.Children.Remove(sp);
-                            }
-                        }
+                        var liveItem = GetLiveItem() as JObject;
+                        RemoveFenceIconItem(sp, filePath, restoreStashed: true, explicitTargetItem: liveItem);
                     }
                     catch (Exception ex)
                     {
@@ -2000,25 +2589,7 @@ namespace Desktop_Fences
                 {
                     try
                     {
-                        NonActivatingWindow parentWin = FindVisualParent<NonActivatingWindow>(sp);
-                        if (parentWin != null)
-                        {
-                            string fenceId = parentWin.Tag?.ToString();
-                            var fence = GetFenceData().FirstOrDefault(f => f.Id?.ToString() == fenceId);
-                            if (fence != null)
-                            {
-                                var items = fence.Items as JArray;
-                                var itemToRemove = items?.FirstOrDefault(i => i["Filename"]?.ToString() == filePath);
-                                if (itemToRemove != null)
-                                {
-                                    items.Remove(itemToRemove);
-                                    FenceDataManager.SaveFenceData();
-
-                                    WrapPanel wrapPanel = FindVisualParent<WrapPanel>(sp);
-                                    wrapPanel?.Children.Remove(sp);
-                                }
-                            }
-                        }
+                        RemoveFenceIconItem(sp, filePath, restoreStashed: true);
                     }
                     catch (Exception ex)
                     {
@@ -4038,6 +4609,8 @@ namespace Desktop_Fences
                 MigrateLegacyJson();
             }
 
+            SyncStashedDesktopItemsOnStartup();
+
             // Sanitize Portal Fences with missing target folders
             var invalidFences = new List<dynamic>();
             foreach (dynamic fence in FenceDataManager.FenceData.ToList()) // Use ToList to avoid collection modification issues
@@ -4278,7 +4851,7 @@ namespace Desktop_Fences
                 var noteFence = new
                 {
                     Id = Guid.NewGuid().ToString(), // Unique ID
-                    Title = "Desktop Fences+ Startup Tips", // Explicit Name
+                    Title = "WinFences Startup Tips", // Explicit Name
                     X = 20.0,   // Positioned below the data fence
                     Y = 200.0,  // Data fence ends then this fence begins
                     Width = 555.0,
@@ -4291,12 +4864,12 @@ namespace Desktop_Fences
                     TextColor = "Teal",         // Teal text
 
                     // Note Settings
-                    NoteContent = "WELCOME TO DESKTOP FENCES +\r\n" +
-                                  "---------------------------\r\n" +
+                    NoteContent = "WELCOME TO WINFENCES\r\n" +
+                                  "--------------------\r\n" +
                                   "• Roll Up/Down: Double-click the fence title bar.\r\n" +
                                   "• Rename: Ctrl + Click the title bar (Enter to save).\r\n" +
                                   "• Search (SpotSearch): Press Ctrl + ` (Tilde) to find any icon instantly.\r\n" +
-                                  "• Options: Click the '♥' menu icon (top-left).\r\n" +
+                                  "• Options: Click the '☰' menu icon (top-left).\r\n" +
                                   "• Reorder Icons on a Fence: Ctrl + Drag icon to new position.\r\n" +
                                   "• Context Menu: Right-click icons or Fences for more options.\r\n" +
                                   " \r\n" +
@@ -6100,9 +6673,43 @@ namespace Desktop_Fences
             }
 
 
+            win.DragOver += (sender, e) =>
+            {
+                if (e.Data.GetDataPresent("WinFencesInternalItemDrag"))
+                {
+                    string targetFenceId = win.Tag?.ToString();
+                    if (IconDragDropManager.IsOleDragFromFence(targetFenceId))
+                    {
+                        e.Effects = DragDropEffects.None;
+                    }
+                    else
+                    {
+                        e.Effects = (fence.ItemsType?.ToString() == "Data")
+                            ? DragDropEffects.Move
+                            : DragDropEffects.None;
+                    }
+                    e.Handled = true;
+                }
+            };
+
             win.Drop += (sender, e) =>
             {
                 e.Handled = true;
+                if (e.Data.GetDataPresent("WinFencesInternalItemDrag"))
+                {
+                    string targetFenceId = win.Tag?.ToString();
+                    if (IconDragDropManager.IsOleDragFromFence(targetFenceId))
+                    {
+                        e.Effects = DragDropEffects.None;
+                        return;
+                    }
+                    if (fence.ItemsType?.ToString() == "Data" &&
+                        IconDragDropManager.TryCompleteInternalFenceDrop(fence, win, wpcont))
+                    {
+                        e.Effects = DragDropEffects.Move;
+                        return;
+                    }
+                }
                 if (e.Data.GetDataPresent(DataFormats.FileDrop))
                 {
                     string[] droppedFiles = null;
@@ -6207,6 +6814,8 @@ namespace Desktop_Fences
                                     }
                                 }
 
+                                string stashedOriginalDesktopPath = null;
+                                string stashedLocationPath = null;
                                 if (!isDroppedShortcut && !isDroppedUrlFile)
                                 {
                                     // CASE A: Creating new shortcut from raw file/folder
@@ -6221,15 +6830,35 @@ namespace Desktop_Fences
                                     }
                                     shortcutName = System.IO.Path.Combine("Shortcuts", lnkFileName);
 
+                                    string movedFolder = null;
                                     try
                                     {
+                                        string effectiveTarget = droppedFile;
+                                        if (isFolder && SettingsManager.HideDesktopItemsOnDrop && GetDesktopSubFolder(droppedFile) != null)
+                                        {
+                                            movedFolder = TryStashDesktopFolder(droppedFile);
+                                            if (!string.IsNullOrEmpty(movedFolder))
+                                            {
+                                                effectiveTarget = movedFolder;
+                                                stashedOriginalDesktopPath = droppedFile;
+                                                stashedLocationPath = movedFolder;
+                                            }
+                                        }
+
                                         WshShell shell = new WshShell();
                                         IWshShortcut shortcut = (IWshShortcut)shell.CreateShortcut(shortcutFullPath);
-                                        shortcut.TargetPath = droppedFile;
-                                        if (isFolder) shortcut.WorkingDirectory = droppedFile;
+                                        shortcut.TargetPath = effectiveTarget;
+                                        if (isFolder) shortcut.WorkingDirectory = effectiveTarget;
                                         shortcut.Save();
                                     }
-                                    catch { continue; }
+                                    catch
+                                    {
+                                        if (!string.IsNullOrEmpty(movedFolder) && !System.IO.Directory.Exists(droppedFile) && System.IO.Directory.Exists(movedFolder))
+                                        {
+                                            try { MoveDirectorySafely(movedFolder, droppedFile); } catch { }
+                                        }
+                                        continue;
+                                    }
                                 }
                                 else
                                 {
@@ -6262,6 +6891,12 @@ namespace Desktop_Fences
                                     : System.IO.Path.GetFileNameWithoutExtension(droppedFile);
                                 newItemDict["DisplayName"] = displayFileName;
                                 newItemDict["AlwaysRunAsAdmin"] = false;
+                                if (!string.IsNullOrEmpty(stashedOriginalDesktopPath))
+                                {
+                                    newItemDict["StashedOriginalPath"] = stashedOriginalDesktopPath;
+                                    if (!string.IsNullOrEmpty(stashedLocationPath))
+                                        newItemDict["StashedLocation"] = stashedLocationPath;
+                                }
 
                                 // TABS FEATURE: Get fresh fence data
                                 string fenceId = fence.Id?.ToString();
@@ -6348,10 +6983,30 @@ namespace Desktop_Fences
                                     // Attach Context Menu
                                     AttachIconContextMenu(sp, newItem, fence, win);
 
-                                    // --- Stash Original Desktop Shortcut On Drop (restored on App Exit) ---
-                                    if (isDroppedShortcut && !isFolder && !isWebLink)
+                                    // --- Stash Original Desktop Shortcut On Drop (restored on App Exit / Remove) ---
+                                    if ((isDroppedShortcut || isDroppedUrlFile) && SettingsManager.HideDesktopItemsOnDrop)
                                     {
-                                        StashDesktopShortcut(droppedFile);
+                                        string movedShortcut = TryStashDesktopShortcut(droppedFile);
+                                        if (!string.IsNullOrEmpty(movedShortcut))
+                                        {
+                                            newItemDict["StashedOriginalPath"] = droppedFile;
+                                            newItemDict["StashedLocation"] = movedShortcut;
+
+                                            bool updatedSaved = false;
+                                            foreach (var entry in EnumerateAllFenceItemObjects())
+                                            {
+                                                if (string.Equals(entry.Item["Filename"]?.ToString(), shortcutName, StringComparison.OrdinalIgnoreCase))
+                                                {
+                                                    entry.Item["StashedOriginalPath"] = droppedFile;
+                                                    entry.Item["StashedLocation"] = movedShortcut;
+                                                    updatedSaved = true;
+                                                }
+                                            }
+                                            if (updatedSaved)
+                                            {
+                                                FenceDataManager.SaveFenceData();
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -6455,10 +7110,10 @@ namespace Desktop_Fences
                 var currentFence = FenceDataManager.FenceData.FirstOrDefault(f => f.Id?.ToString() == fenceId);
                 if (currentFence != null)
                 {
-                    // Update position and save immediately
+                    // Update position in memory during free drag; persist via debounced save / OnMovingEnded
                     currentFence.X = win.Left;
                     currentFence.Y = win.Top;
-                    FenceDataManager.SaveFenceData();
+                    SnapManager.ScheduleDebouncedSave();
                     LogManager.Log(LogManager.LogLevel.Debug, LogManager.LogCategory.FenceUpdate, $"Position updated for fence '{currentFence.Title}' to X={win.Left}, Y={win.Top}");
                 }
                 else
@@ -6620,7 +7275,8 @@ namespace Desktop_Fences
             StackPanel sp = new StackPanel
             {
                 Margin = new Thickness(iconSpacing),
-                Width = 60 + (iconSpacing * 2)
+                Width = 60 + (iconSpacing * 2),
+                Background = System.Windows.Media.Brushes.Transparent
             };
 
             System.Windows.Controls.Image ico = new System.Windows.Controls.Image
@@ -6688,7 +7344,7 @@ namespace Desktop_Fences
                     try
                     {
                         WshShell shell = new WshShell();
-                        IWshShortcut shortcut = (IWshShortcut)shell.CreateShortcut(System.IO.Path.GetFullPath(filePath));
+                        IWshShortcut shortcut = (IWshShortcut)shell.CreateShortcut(ResolveItemFullPath(filePath));
                         targetPath = shortcut.TargetPath;
 
                         // 1. Try Custom Icon (Properties -> Change Icon)
@@ -6803,30 +7459,23 @@ namespace Desktop_Fences
                     }
 
                     // C. Icon Selection Logic
-                    if (!isPortal && (isFolder || targetIsFolder))
-                    {
-                        shortcutIcon = null; // Force fall-through to White Theme
-                    }
-                    else if (targetExists)
+                    if (targetExists)
                     {
                         shortcutIcon = Utility.GetShellIcon(targetPath, targetIsFolder);
                     }
+                    else if (targetIsUncRoot)
+                    {
+                        shortcutIcon = Utility.GetShellIcon(targetPath, true);
+                    }
                     else
                     {
-                        shortcutIcon = Utility.GetShellIcon(filePath, isFolder);
+                        shortcutIcon = Utility.GetShellIcon(filePath, isFolder || targetIsFolder);
                     }
                 }
                 else
                 {
                     // Standard File/Folder (Not a shortcut/link)
-                    if (!isPortal && isFolder)
-                    {
-                        shortcutIcon = null;
-                    }
-                    else
-                    {
-                        shortcutIcon = Utility.GetShellIcon(filePath, isFolder);
-                    }
+                    shortcutIcon = Utility.GetShellIcon(filePath, isFolder);
                 }
             }
 
@@ -7787,16 +8436,11 @@ namespace Desktop_Fences
                         catch { }
                     }
 
-                    // 3. Theme Fallback
+                    // 3. Shell Folder Icon (with White Theme fallback)
                     if (newIcon == null)
                     {
-                        NonActivatingWindow win = FindVisualParent<NonActivatingWindow>(sp);
-                        string fenceId = win?.Tag?.ToString();
-                        var fence = FenceDataManager.FenceData.FirstOrDefault(f => f.Id?.ToString() == fenceId);
-                        bool isPortal = fence != null && fence.ItemsType?.ToString() == "Portal";
-
-                        if (isPortal) newIcon = Utility.GetShellIcon(filePath, true);
-                        else newIcon = new BitmapImage(new Uri("pack://application:,,,/Resources/folder-White.png"));
+                        newIcon = Utility.GetShellIcon(filePath, true)
+                                  ?? new BitmapImage(new Uri("pack://application:,,,/Resources/folder-White.png"));
                     }
                 }
                 // CASE C: BROKEN FILES
@@ -7996,18 +8640,94 @@ namespace Desktop_Fences
                 isFolder = true;
             }
 
+            bool pendingLeftDrag = false;
+            bool didDragOut = false;
+            bool pendingSingleClickLaunch = false;
+            System.Windows.Point leftDragStartScreen = new System.Windows.Point();
+
+            bool IsDataFenceIcon()
+            {
+                if (string.IsNullOrEmpty(path) || path.StartsWith("INTERNAL_BLANK_", StringComparison.Ordinal)) return false;
+                NonActivatingWindow win = FindVisualParent<NonActivatingWindow>(sp);
+                string fId = win?.Tag?.ToString();
+                if (string.IsNullOrEmpty(fId)) return false;
+                var fObj = FenceDataManager.FenceData.FirstOrDefault(f => f.Id?.ToString() == fId);
+                return fObj != null && fObj.ItemsType?.ToString() == "Data";
+            }
+
+            bool TryLaunchIfTargetValid()
+            {
+                try
+                {
+                    string checkPath = ResolveItemFullPath(path);
+                    bool isShortcutLocal = System.IO.Path.GetExtension(path).ToLower() == ".lnk";
+                    bool targetExists;
+                    string resolvedPath = checkPath;
+
+                    if (isShortcutLocal)
+                    {
+                        resolvedPath = FilePathUtilities.GetShortcutTargetUnicodeSafe(checkPath);
+                        if (string.IsNullOrEmpty(resolvedPath))
+                        {
+                            targetExists = false;
+                        }
+                        else
+                        {
+                            targetExists = isFolder ? System.IO.Directory.Exists(resolvedPath) : System.IO.File.Exists(resolvedPath);
+                            if (!isFolder && System.IO.Directory.Exists(resolvedPath))
+                            {
+                                isFolder = true;
+                                targetExists = true;
+                            }
+                        }
+                    }
+                    else
+                    {
+                        targetExists = isFolder ? System.IO.Directory.Exists(checkPath) : System.IO.File.Exists(checkPath);
+                    }
+
+                    bool isStoreApp = false;
+                    string scrapedPath = null;
+
+                    if (!targetExists && isShortcutLocal)
+                    {
+                        isStoreApp = Utility.IsStoreAppShortcut(checkPath);
+                        if (!isStoreApp)
+                        {
+                            scrapedPath = GetScrapedNetworkPath(checkPath);
+                            if (!string.IsNullOrEmpty(scrapedPath))
+                            {
+                                targetExists = true;
+                            }
+                        }
+                    }
+
+                    if (!targetExists && !isStoreApp) return false;
+
+                    LaunchItem(sp, path, isFolder, arguments);
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    LogManager.Log(LogManager.LogLevel.Error, LogManager.LogCategory.General, $"Error checking target existence: {ex.Message}");
+                    return false;
+                }
+            }
+
             // --- NAMED LOCAL FUNCTIONS FOR EVENTS ---
             void MouseDownHandler(object sender, MouseButtonEventArgs e)
             {
                 if (e.ChangedButton != MouseButton.Left) return;
 
                 // Runtime Correction for Extension Mismatch
-                if (!System.IO.File.Exists(path) && !System.IO.Directory.Exists(path))
+                string fullCheckPath = ResolveItemFullPath(path);
+                if (!System.IO.File.Exists(fullCheckPath) && !System.IO.Directory.Exists(fullCheckPath))
                 {
                     if (path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
                     {
                         string potentialUrlPath = System.IO.Path.ChangeExtension(path, ".url");
-                        if (System.IO.File.Exists(potentialUrlPath))
+                        string fullUrlCheck = ResolveItemFullPath(potentialUrlPath);
+                        if (System.IO.File.Exists(fullUrlCheck))
                         {
                             path = potentialUrlPath;
                         }
@@ -8017,6 +8737,10 @@ namespace Desktop_Fences
                 // CTRL + CLICK LOGIC
                 if (Keyboard.IsKeyDown(Key.LeftCtrl) || Keyboard.IsKeyDown(Key.RightCtrl))
                 {
+                    pendingLeftDrag = false;
+                    pendingSingleClickLaunch = false;
+                    if (sp.IsMouseCaptured) sp.ReleaseMouseCapture();
+
                     NonActivatingWindow win = FindVisualParent<NonActivatingWindow>(sp);
                     string fenceId = win?.Tag?.ToString();
                     dynamic fence = null;
@@ -8046,61 +8770,37 @@ namespace Desktop_Fences
 
                 bool singleClickToLaunch = SettingsManager.SingleClickToLaunch;
 
-                try
+                if (!singleClickToLaunch && e.ClickCount == 2)
                 {
-                    bool isShortcutLocal = System.IO.Path.GetExtension(path).ToLower() == ".lnk";
-                    bool targetExists;
-                    string resolvedPath = path;
+                    pendingLeftDrag = false;
+                    pendingSingleClickLaunch = false;
+                    didDragOut = false;
+                    if (sp.IsMouseCaptured) sp.ReleaseMouseCapture();
 
-                    if (isShortcutLocal)
+                    if (TryLaunchIfTargetValid())
                     {
-                        resolvedPath = FilePathUtilities.GetShortcutTargetUnicodeSafe(path);
-                        if (string.IsNullOrEmpty(resolvedPath))
-                        {
-                            targetExists = false;
-                        }
-                        else
-                        {
-                            targetExists = isFolder ? System.IO.Directory.Exists(resolvedPath) : System.IO.File.Exists(resolvedPath);
-                            if (!isFolder && System.IO.Directory.Exists(resolvedPath))
-                            {
-                                isFolder = true;
-                                targetExists = true;
-                            }
-                        }
-                    }
-                    else
-                    {
-                        targetExists = isFolder ? System.IO.Directory.Exists(path) : System.IO.File.Exists(path);
-                    }
-
-                    bool isStoreApp = false;
-                    string scrapedPath = null;
-
-                    if (!targetExists && isShortcutLocal)
-                    {
-                        isStoreApp = Utility.IsStoreAppShortcut(path);
-                        if (!isStoreApp)
-                        {
-                            scrapedPath = GetScrapedNetworkPath(path);
-                            if (!string.IsNullOrEmpty(scrapedPath))
-                            {
-                                targetExists = true;
-                            }
-                        }
-                    }
-
-                    if (!targetExists && !isStoreApp) return;
-
-                    if ((singleClickToLaunch && e.ClickCount == 1) || (!singleClickToLaunch && e.ClickCount == 2))
-                    {
-                        LaunchItem(sp, path, isFolder, arguments);
                         e.Handled = true;
                     }
+                    return;
                 }
-                catch (Exception ex)
+
+                if (e.ClickCount == 1)
                 {
-                    LogManager.Log(LogManager.LogLevel.Error, LogManager.LogCategory.General, $"Error checking target existence: {ex.Message}");
+                    if (IsDataFenceIcon())
+                    {
+                        pendingLeftDrag = true;
+                        didDragOut = false;
+                        pendingSingleClickLaunch = singleClickToLaunch;
+                        leftDragStartScreen = sp.PointToScreen(e.GetPosition(sp));
+                        sp.CaptureMouse();
+                    }
+                    else if (singleClickToLaunch)
+                    {
+                        if (TryLaunchIfTargetValid())
+                        {
+                            e.Handled = true;
+                        }
+                    }
                 }
             }
 
@@ -8114,6 +8814,42 @@ namespace Desktop_Fences
                         IconDragDropManager.HandleDragMove(screenPosition);
                     }
                     catch { }
+                    return;
+                }
+
+                if (pendingLeftDrag)
+                {
+                    if (e.LeftButton != MouseButtonState.Pressed)
+                    {
+                        pendingLeftDrag = false;
+                        pendingSingleClickLaunch = false;
+                        if (sp.IsMouseCaptured) sp.ReleaseMouseCapture();
+                        return;
+                    }
+
+                    try
+                    {
+                        System.Windows.Point currentScreen = sp.PointToScreen(e.GetPosition(sp));
+                        double minDx = Math.Max(6.0, SystemParameters.MinimumHorizontalDragDistance);
+                        double minDy = Math.Max(6.0, SystemParameters.MinimumVerticalDragDistance);
+
+                        if (Math.Abs(currentScreen.X - leftDragStartScreen.X) >= minDx ||
+                            Math.Abs(currentScreen.Y - leftDragStartScreen.Y) >= minDy)
+                        {
+                            pendingLeftDrag = false;
+                            pendingSingleClickLaunch = false;
+                            didDragOut = true;
+                            if (sp.IsMouseCaptured) sp.ReleaseMouseCapture();
+                            IconDragDropManager.BeginExternalDragOut(sp, path);
+                            e.Handled = true;
+                        }
+                    }
+                    catch
+                    {
+                        pendingLeftDrag = false;
+                        pendingSingleClickLaunch = false;
+                        if (sp.IsMouseCaptured) sp.ReleaseMouseCapture();
+                    }
                 }
             }
 
@@ -8136,6 +8872,22 @@ namespace Desktop_Fences
                     {
                         IconDragDropManager.CancelDrag();
                     }
+                    return;
+                }
+
+                if (pendingLeftDrag || pendingSingleClickLaunch)
+                {
+                    bool launch = pendingSingleClickLaunch && !didDragOut;
+                    pendingLeftDrag = false;
+                    pendingSingleClickLaunch = false;
+                    didDragOut = false;
+                    if (sp.IsMouseCaptured) sp.ReleaseMouseCapture();
+
+                    if (launch)
+                    {
+                        TryLaunchIfTargetValid();
+                    }
+                    e.Handled = true;
                 }
             }
 
@@ -8738,7 +9490,9 @@ namespace Desktop_Fences
                             if (!FilePathUtilities.DoesFolderExist(shortcutPath, true))
                                 newIcon = new BitmapImage(new Uri("pack://application:,,,/Resources/folder-WhiteX.png"));
                             else
-                                newIcon = new BitmapImage(new Uri("pack://application:,,,/Resources/folder-White.png"));
+                                newIcon = Utility.GetShellIcon(freshTargetPath, true)
+                                          ?? Utility.GetShellIcon(shortcutPath, true)
+                                          ?? new BitmapImage(new Uri("pack://application:,,,/Resources/folder-White.png"));
                         }
                         else
                         {
@@ -8916,6 +9670,38 @@ namespace Desktop_Fences
             }
         }
 
+        public static void OnMovingEnded(NonActivatingWindow fence)
+        {
+            if (fence == null) return;
+
+            const double gridStep = 10.0;
+            double snappedLeft = Math.Round(fence.Left / gridStep, MidpointRounding.AwayFromZero) * gridStep;
+            double snappedTop = Math.Round(fence.Top / gridStep, MidpointRounding.AwayFromZero) * gridStep;
+
+            SnapManager.BeginProgrammaticMove();
+            try
+            {
+                if (Math.Abs(fence.Left - snappedLeft) > 0.01) fence.Left = snappedLeft;
+                if (Math.Abs(fence.Top - snappedTop) > 0.01) fence.Top = snappedTop;
+            }
+            finally
+            {
+                SnapManager.EndProgrammaticMove();
+            }
+
+            string fenceId = fence.Tag?.ToString();
+            dynamic fenceData = !string.IsNullOrEmpty(fenceId)
+                ? GetFenceData().FirstOrDefault(f => f.Id?.ToString() == fenceId)
+                : GetFenceData().FirstOrDefault(f => f.Title == fence.Title);
+
+            if (fenceData != null)
+            {
+                fenceData.X = snappedLeft;
+                fenceData.Y = snappedTop;
+                FenceDataManager.SaveFenceData();
+            }
+        }
+
         public static void OnResizingStarted(NonActivatingWindow fence)
         {
             if (SettingsManager.EnableDimensionSnap)
@@ -8931,13 +9717,17 @@ namespace Desktop_Fences
             {
                 fence.SizeChanged -= UpdateSizeFeedback;
 
-                double snappedWidth = Math.Round(fence.Width / 10.0) * 10;
-                double snappedHeight = Math.Round(fence.Height / 10.0) * 10;
+                double snappedWidth = Math.Round(fence.Width / 10.0, MidpointRounding.AwayFromZero) * 10;
+                double snappedHeight = Math.Round(fence.Height / 10.0, MidpointRounding.AwayFromZero) * 10;
 
                 fence.Width = snappedWidth;
                 fence.Height = snappedHeight;
 
-                dynamic fenceData = GetFenceData().FirstOrDefault(f => f.Title == fence.Title);
+                string fenceId = fence.Tag?.ToString();
+                dynamic fenceData = !string.IsNullOrEmpty(fenceId)
+                    ? GetFenceData().FirstOrDefault(f => f.Id?.ToString() == fenceId)
+                    : GetFenceData().FirstOrDefault(f => f.Title == fence.Title);
+
                 if (fenceData != null)
                 {
                     fenceData.Width = snappedWidth;

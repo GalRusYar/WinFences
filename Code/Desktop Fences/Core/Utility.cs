@@ -270,18 +270,12 @@ namespace Desktop_Fences
 
         public static string GetMenuSymbol()
         {
-            string[] menuSymbols = { "♥", "☰", "≣", "𓃑" };
-            int menuIdx = SettingsManager.MenuIcon;
-            if (menuIdx < 0 || menuIdx >= menuSymbols.Length) menuIdx = 0;
-            return menuSymbols[menuIdx];
+            return "☰";
         }
 
         public static string GetLockSymbol(bool isLocked)
         {
-            string[] lockSymbols = { "🛡️", "🔑", "🔐", "🔒" };
-            int lockIdx = SettingsManager.LockIcon;
-            if (lockIdx < 0 || lockIdx >= lockSymbols.Length) lockIdx = 0;
-            return isLocked ? lockSymbols[lockIdx] : (lockIdx == 3 ? "🔓" : lockSymbols[lockIdx]);
+            return isLocked ? "🔒" : "🔓";
         }
 
         public static DockPanel FindFenceDockPanel(Window win)
@@ -611,6 +605,9 @@ namespace Desktop_Fences
         [DllImport("gdi32.dll")]
         private static extern bool DeleteObject(IntPtr hObject);
 
+        [DllImport("user32.dll")]
+        private static extern bool DestroyIcon(IntPtr hIcon);
+
         // --- NEW: Native Shell API for robust icon extraction ---
         // --- UPDATED: Strict Unicode Shell API ---
     
@@ -667,21 +664,31 @@ namespace Desktop_Fences
                 // If it is a shortcut, we force the shell to resolve it.
                 if (path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
                 {
-                    // Passing 0 as attributes forces shell to access the file
-                    SHGetFileInfo(path, 0, ref shinfo, (uint)Marshal.SizeOf(shinfo), flags);
+                    if (isFolder)
+                    {
+                        string resolvedTarget = FilePathUtilities.GetShortcutTargetUnicodeSafe(path);
+                        if (!string.IsNullOrEmpty(resolvedTarget) && System.IO.Directory.Exists(resolvedTarget))
+                        {
+                            SHGetFileInfo(resolvedTarget, 0, ref shinfo, (uint)Marshal.SizeOf(shinfo), flags);
+                        }
+                    }
+
+                    if (shinfo.hIcon == IntPtr.Zero)
+                    {
+                        // Passing 0 as attributes forces shell to access the file
+                        SHGetFileInfo(path, 0, ref shinfo, (uint)Marshal.SizeOf(shinfo), flags);
+                    }
                 }
                 else if (isFolder)
                 {
                     // FIX: Remove SHGFI_USEFILEATTRIBUTES to force Shell to read desktop.ini for custom icons.
                     // We pass 0 for attributes so the Shell accesses the disk.
                     SHGetFileInfo(path, 0, ref shinfo, (uint)Marshal.SizeOf(shinfo), flags);
+                    if (shinfo.hIcon == IntPtr.Zero)
+                    {
+                        SHGetFileInfo(path, 0x00000010, ref shinfo, (uint)Marshal.SizeOf(shinfo), flags | SHGFI_USEFILEATTRIBUTES);
+                    }
                 }
-                //else if (isFolder)
-                //{
-                //    // Optimization: For real folders, use attributes to avoid disk spin-up
-                //    flags |= SHGFI_USEFILEATTRIBUTES;
-                //    SHGetFileInfo(path, 0x00000010, ref shinfo, (uint)Marshal.SizeOf(shinfo), flags);
-                //}
                 else
                 {
                     // Standard files
@@ -695,7 +702,8 @@ namespace Desktop_Fences
                     Int32Rect.Empty,
                     BitmapSizeOptions.FromEmptyOptions());
 
-                DeleteObject(shinfo.hIcon);
+                DestroyIcon(shinfo.hIcon);
+                if (img != null && img.CanFreeze && !img.IsFrozen) img.Freeze();
                 return img;
             }
             catch (Exception ex)

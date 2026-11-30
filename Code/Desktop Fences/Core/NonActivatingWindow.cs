@@ -15,6 +15,8 @@ public class NonActivatingWindow : Window
     private const int GWL_EXSTYLE = -20;
     private const int WS_EX_NOACTIVATE = 0x08000000;
     private bool _focusPreventionEnabled = true;
+    private bool _isResizingInModalLoop = false;
+    private bool _isMovingInModalLoop = false;
 
     protected override void OnSourceInitialized(EventArgs e)
     {
@@ -27,24 +29,43 @@ public class NonActivatingWindow : Window
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
 
-        const int WM_ENTERSIZEMOVE = 0x0231; // Resizing starts
-        const int WM_EXITSIZEMOVE = 0x0232;  // Resizing ends
+        const int WM_ENTERSIZEMOVE = 0x0231; // Move/resize loop starts
+        const int WM_EXITSIZEMOVE = 0x0232;  // Move/resize loop ends
         const int WM_SIZING = 0x0214;        // Stepped resizing
+        const int WM_MOVING = 0x0216;        // Free moving
 
-        if (msg == WM_SIZING)
+        if (msg == WM_ENTERSIZEMOVE)
         {
+            _isResizingInModalLoop = false;
+            _isMovingInModalLoop = false;
+        }
+        else if (msg == WM_SIZING)
+        {
+            if (!_isResizingInModalLoop)
+            {
+                _isResizingInModalLoop = true;
+                FenceManager.OnResizingStarted(this);
+            }
             SnapSizingRect(hwnd, wParam.ToInt32(), lParam);
             handled = true;
             return new IntPtr(1);
         }
-
-        if (msg == WM_ENTERSIZEMOVE)
+        else if (msg == WM_MOVING)
         {
-            FenceManager.OnResizingStarted(this);
+            _isMovingInModalLoop = true;
         }
         else if (msg == WM_EXITSIZEMOVE)
         {
-            FenceManager.OnResizingEnded(this);
+            if (_isResizingInModalLoop)
+            {
+                _isResizingInModalLoop = false;
+                FenceManager.OnResizingEnded(this);
+            }
+            if (_isMovingInModalLoop)
+            {
+                _isMovingInModalLoop = false;
+                FenceManager.OnMovingEnded(this);
+            }
         }
 
         // Handle existing focus prevention
