@@ -215,8 +215,11 @@ namespace Desktop_Fences
             try
             {
                 // Generate appropriate fence name
-                string fenceName = (itemsType != "Portal") ?
-                    CoreUtilities.GenerateRandomName() : title;
+                string fenceName = itemsType == "Portal"
+                    ? title
+                    : (itemsType == "Folder"
+                        ? (string.IsNullOrWhiteSpace(title) ? FolderFenceManager.GenerateUniqueFolderName() : title)
+                        : CoreUtilities.GenerateRandomName());
 
                 // Create new fence object
                 dynamic newFence = new System.Dynamic.ExpandoObject();
@@ -227,8 +230,20 @@ namespace Desktop_Fences
                 newFenceDict["Title"] = fenceName;
                 newFenceDict["X"] = x;
                 newFenceDict["Y"] = y;
-                newFenceDict["Width"] = 230;
-                newFenceDict["Height"] = 130;
+                if (itemsType == "Folder")
+                {
+                    newFenceDict["Width"] = FolderFenceManager.ClosedWidth;
+                    newFenceDict["Height"] = FolderFenceManager.ClosedHeight;
+                    newFenceDict["ClosedX"] = x;
+                    newFenceDict["ClosedY"] = y;
+                    newFenceDict["ExpandedWidth"] = FolderFenceManager.DefaultExpandedWidth;
+                    newFenceDict["ExpandedHeight"] = FolderFenceManager.DefaultExpandedHeight;
+                }
+                else
+                {
+                    newFenceDict["Width"] = 230;
+                    newFenceDict["Height"] = 130;
+                }
                 newFenceDict["ItemsType"] = itemsType;
 
                 // Set items based on fence type
@@ -398,6 +413,17 @@ namespace Desktop_Fences
                 modified = true;
             }
 
+            if (fenceDict.ContainsKey("ItemsType") &&
+                string.Equals(fenceDict["ItemsType"]?.ToString(), "Folder", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!fenceDict.ContainsKey("ClosedX") || !fenceDict.ContainsKey("ClosedY") ||
+                    !fenceDict.ContainsKey("ExpandedWidth") || !fenceDict.ContainsKey("ExpandedHeight"))
+                {
+                    FolderFenceManager.EnsureFolderDefaults(fenceDict);
+                    modified = true;
+                }
+            }
+
             return modified;
         }
 
@@ -456,6 +482,10 @@ namespace Desktop_Fences
             if (itemsType == "Note")
             {
                 NoteFenceManager.ApplyNoteDefaults(fenceDict);
+            }
+            else if (itemsType == "Folder")
+            {
+                FolderFenceManager.EnsureFolderDefaults(fenceDict);
             }
 
 

@@ -208,7 +208,7 @@ namespace Desktop_Fences
                 File.WriteAllText(Path.Combine(exportFolder, "fence.json"), fenceJson);
 
                 // 2. Copy Shortcuts (TAB-AWARE FIX)
-                if (fence.ItemsType?.ToString() == "Data")
+                if (FolderFenceManager.IsShortcutFence(fence))
                 {
                     string shortcutsDestDir = Path.Combine(exportFolder, "Shortcuts");
                     Directory.CreateDirectory(shortcutsDestDir);
@@ -317,7 +317,7 @@ namespace Desktop_Fences
                     importedFence["Id"] = newId;
 
                     // Handle Shortcuts (TAB-AWARE FIX)
-                    if (importedFence.ItemsType?.ToString() == "Data")
+                    if (FolderFenceManager.IsShortcutFence(importedFence))
                     {
                         string sourceShortcuts = Path.Combine(tempDir, "Shortcuts");
 
@@ -423,8 +423,8 @@ namespace Desktop_Fences
                 _lastDeletedFence = fence;
                 _isRestoreAvailable = true;
 
-                // Backup shortcuts for Data fences
-                if (fence.ItemsType?.ToString() == "Data")
+                // Backup shortcuts for Data and Folder fences
+                if (FolderFenceManager.IsShortcutFence(fence))
                 {
                     int backedUpShortcuts = 0;
 

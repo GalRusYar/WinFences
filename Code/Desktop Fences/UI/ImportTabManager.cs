@@ -202,7 +202,7 @@ namespace Desktop_Fences
                 // 1. Skip Self
                 // 2. Skip non-Data fences (Portal/Notes can't be imported as tabs)
                 if (fence.Id?.ToString() == targetId) continue;
-                if (fence.ItemsType?.ToString() != "Data") continue;
+                if (!FolderFenceManager.IsShortcutFence(fence)) continue;
 
                 foundSources = true;
                 string fenceTitle = fence.Title?.ToString() ?? "Unnamed Fence";

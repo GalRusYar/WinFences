@@ -97,7 +97,7 @@ namespace Desktop_Fences
 
                 var fenceData = FenceManager.GetFenceData();
                 dynamic fence = fenceData?.FirstOrDefault(f => f.Id?.ToString() == fenceId);
-                if (fence == null || fence.ItemsType?.ToString() != "Data") return;
+                if (fence == null || !FolderFenceManager.IsShortcutFence(fence)) return;
 
                 JObject draggedItem = null;
                 bool tabsEnabled = fence.TabsEnabled?.ToString().ToLower() == "true";
@@ -208,7 +208,7 @@ namespace Desktop_Fences
 
                 var fenceData = FenceManager.GetFenceData();
                 dynamic fence = fenceData.FirstOrDefault(f => f.Id?.ToString() == fenceId);
-                if (fence == null || fence.ItemsType?.ToString() != "Data") return;
+                if (fence == null || !FolderFenceManager.IsShortcutFence(fence)) return;
 
                 // Find the WrapPanel containing the icons
                 WrapPanel wrapPanel = FindWrapPanel(parentWindow);

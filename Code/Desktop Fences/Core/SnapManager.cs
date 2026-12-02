@@ -44,6 +44,8 @@ namespace Desktop_Fences
                 // 1. Prevent Recursive Calls
                 if (_isSnapping) return;
 
+                if (FenceManager.IsInTransition(win.Tag?.ToString())) return;
+
                 // 2. Only snap if the user is actually doing the moving ( Mouse is Down )
                 // This prevents weird jumps during programmatic animations or restore
                 if (Control.MouseButtons != MouseButtons.Left) return;

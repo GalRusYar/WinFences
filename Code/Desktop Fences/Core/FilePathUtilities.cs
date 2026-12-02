@@ -297,8 +297,8 @@ namespace Desktop_Fences
         {
             try
             {
-                // Exclude Portal fences - they work differently
-                if (fence.ItemsType?.ToString() != "Data")
+                // Exclude Portal/Note fences - they work differently
+                if (!FolderFenceManager.IsShortcutFence(fence))
                 {
                     LogManager.Log(LogManager.LogLevel.Debug, LogManager.LogCategory.FenceUpdate,
                         $"Skipping dead shortcut cleanup for non-Data fence '{fence.Title}' (Type: {fence.ItemsType})");

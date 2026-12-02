@@ -211,6 +211,11 @@ namespace Desktop_Fences
             Color baseColor = GetColorFromName(effectiveColor);
             if (fence is NonActivatingWindow nonActivatingFence)
             {
+                if (FolderFenceManager.IsFolderWindow(nonActivatingFence) && !FolderFenceManager.IsFolderOpen(nonActivatingFence))
+                {
+                    FolderFenceManager.ApplyClosedVisuals(nonActivatingFence);
+                    return;
+                }
                 bool hasCustomBorder = string.Equals(fenceControl.Tag?.ToString(), "CustomBorder", StringComparison.Ordinal);
                 Win11ThemeManager.ApplyFenceGlass(nonActivatingFence, baseColor, hasCustomBorder);
             }
@@ -477,6 +482,14 @@ namespace Desktop_Fences
                             if (noteTextBox != null)
                             {
                                 NoteFenceManager.RefreshNoteVisuals(fenceData, noteTextBox);
+                            }
+                        }
+                        else if (FolderFenceManager.IsFolderWindow(win))
+                        {
+                            FolderFenceManager.RefreshClosedPreview(win, fenceData);
+                            if (!FolderFenceManager.IsFolderOpen(win))
+                            {
+                                FolderFenceManager.ApplyClosedVisuals(win, fenceData);
                             }
                         }
                     }

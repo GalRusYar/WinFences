@@ -216,7 +216,7 @@ namespace Desktop_Fences
 
             foreach (var fence in fences)
             {
-                if (fence.ItemsType?.ToString() != "Data") continue;
+                if (!FolderFenceManager.IsShortcutFence(fence)) continue;
                 JArray items = fence.Items as JArray;
                 bool tabsEnabled = fence.TabsEnabled?.ToString().ToLower() == "true";
 

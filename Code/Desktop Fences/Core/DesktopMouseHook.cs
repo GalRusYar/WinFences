@@ -15,6 +15,9 @@ namespace DesktopFences
         // ── Win32 ────────────────────────────────────────────────────────────
         private const int WH_MOUSE_LL = 14;
         private const int WM_LBUTTONDOWN = 0x0201;
+        private const int WM_LBUTTONUP = 0x0202;
+        private const int WM_RBUTTONDOWN = 0x0204;
+        private const int WM_RBUTTONUP = 0x0205;
 
         // ListView Messages
         private const uint LVM_FIRST = 0x1000;
@@ -100,10 +103,28 @@ namespace DesktopFences
         // ── Hook callback ────────────────────────────────────────────────────
         private static IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam)
         {
-            if (nCode >= 0 && (int)wParam == WM_LBUTTONDOWN)
+            if (nCode >= 0)
             {
-                var data = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
-                HandleClick(data.pt, data.time);
+                int msg = (int)wParam;
+                if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP || msg == WM_RBUTTONDOWN || msg == WM_RBUTTONUP)
+                {
+                    var data = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
+
+                    if (msg == WM_LBUTTONDOWN)
+                    {
+                        HandleClick(data.pt, data.time);
+                    }
+
+                    if (FolderFenceManager.HasOpenFolder)
+                    {
+                        POINT ptCopy = data.pt;
+                        Application.Current?.Dispatcher.BeginInvoke(new Action(() =>
+                        {
+                            try { FolderFenceManager.HandleGlobalMouseButton(msg, ptCopy.x, ptCopy.y); }
+                            catch { }
+                        }));
+                    }
+                }
             }
             return CallNextHookEx(_hookHandle, nCode, wParam, lParam);
         }

@@ -422,7 +422,7 @@ namespace Desktop_Fences
                 if (string.IsNullOrEmpty(fenceId)) return;
 
                 var fence = FenceDataManager.FindFenceById(fenceId);
-                if (fence?.ItemsType?.ToString() != "Data") return;
+                if (!FolderFenceManager.IsShortcutFence(fence)) return;
 
                 var items = fence.Items as JArray;
                 if (items == null) return;
@@ -823,7 +823,7 @@ namespace Desktop_Fences
                 // Get icon size from fence data if available
                 foreach (var fenceData in FenceDataManager.FenceData)
                 {
-                    if (fenceData.ItemsType?.ToString() == "Data")
+                    if (FolderFenceManager.IsShortcutFence(fenceData))
                     {
                         var fenceItems = fenceData.Items as JArray;
                         if (fenceItems?.Any(i => i["Filename"]?.ToString() == filePath) == true)
@@ -1028,7 +1028,7 @@ namespace Desktop_Fences
             {
                 foreach (var fenceData in FenceDataManager.FenceData)
                 {
-                    if (fenceData.ItemsType?.ToString() == "Data")
+                    if (FolderFenceManager.IsShortcutFence(fenceData))
                     {
                         var fenceItems = fenceData.Items as JArray;
                         if (fenceItems?.Any(i => i["Filename"]?.ToString() == filePath) == true)
